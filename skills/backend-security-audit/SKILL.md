@@ -25,7 +25,7 @@ description: Read-only backend security audit of a local project (Supabase, Fire
 ```bash
 bash "$SKILL_DIR/scripts/detect_stack.sh" "$TARGET"
 ```
-Note `stacks`, `lockfiles`, `available_tools`, `web_root` (see step 6), and the current commit (`git -C "$TARGET" rev-parse --short HEAD`).
+Note `stacks`, `infra`, `lockfiles`, `available_tools`, `web_root` (see step 6), and the current commit (`git -C "$TARGET" rev-parse --short HEAD`).
 If `git_root` ≠ `TARGET` (project inside a parent repository), restrict every git command to `TARGET`.
 If no stack is detected: say so and apply only the common checklist.
 
@@ -60,8 +60,11 @@ Secrets under `### Secrets in local files ignored by git` are not committed: sta
 Block-level labels (`go_auth_response_without_return`, `write_endpoint_without_auth`, `cloud_function_without_auth`, `write_route_without_middleware`, `php_write_endpoint_without_auth`: request read + SQL write with no session check in the file or its includes, 2 levels) are heuristics: confirm by reading the handler and any global middleware / router dependency before reporting.
 
 Dependency audit, only if the tool is available (reads the lockfile):
-`bun audit` · `npm audit --omit=dev` · `composer audit` · `pip-audit -r requirements.txt` · `govulncheck ./...`.
+`bun audit` · `npm audit --omit=dev` · `composer audit` · `pip-audit -r requirements.txt` · `govulncheck ./...` (Go without govulncheck installed: `go run golang.org/x/vuln/cmd/govulncheck@latest ./...`, nothing installed).
 Tool missing → "to verify" entry with the command.
+Triage every alert before rating it: **production or development?** (`bun pm why <pkg>`, `npm explain <pkg>`, `pnpm why <pkg>`, `yarn why <pkg>`). Build/dev-only packages: Low at most. **Is the vulnerable feature used?** For a framework advisory (e.g. Next.js), check the affected feature first (`next/image`, `"use cache"`, Server Actions, middleware, i18n routing…): Critical only if it is used and reachable.
+
+Infrastructure (`infra` from step 1): for each of `dokploy`, `traefik`, `cloudflare`, add the "to verify" items of `checklists/common.md` C15 (panel port, SSH, firewall restricted to the CDN, SSL mode, HSTS), unless the repository proves them.
 
 Databases (see rule 4, always with the user's consent):
 - Supabase / Postgres: `scripts/scan_rls.sql`. Without access, analyze `supabase/migrations/*.sql` in chronological order.
@@ -95,7 +98,7 @@ For large codebases, delegate reading by area to sub-agents if your environment 
 ### 6. Write the report
 Copy the structure of `templates/report.md` into `TARGET/SECURITY_AUDIT.md` and fill it in:
 summary and score, summary table, details of each finding (ID `SEC-NN`, sorted by severity), strengths (with evidence), top 5 priorities, appendices (commands, discarded false positives, not verified).
-If `SECURITY_AUDIT.md` already exists: ask before overwriting (or write `SECURITY_AUDIT-YYYY-MM-DD.md`).
+**Re-audit** if `SECURITY_AUDIT.md` already exists: read it first, then keep its IDs and give each previous finding a status: **Fixed** (re-read the code: the fix is there), **Still present**, or **Changed**; new findings get the next IDs and the status **New**. Add the "Changes since the previous audit" section of the template (score before → after, fixes applied with `file:line`). Keep the previous version as `SECURITY_AUDIT-<previous date>.md` before writing.
 If `web_root` is `true` (project served as is, e.g. under `htdocs/`): warn the user that a report written there is downloadable. Offer to write it outside the site (path chosen by the user), or as `SECURITY_AUDIT.md` with a deny rule to add themselves (`.htaccess`: `<Files "SECURITY_AUDIT.md"> Require all denied </Files>`; do not write it). Remind them never to deploy the report nor `.claude/`.
 
 ### 7. Report back

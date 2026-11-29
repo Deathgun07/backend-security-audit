@@ -48,7 +48,9 @@ fi
 
 # --- PHP / MySQL
 # No depth limit here: large PHP projects keep scripts deep in the tree
-PHP_COUNT="$(find "$ROOT" \( "${PRUNE[@]}" \) -prune -o -type f -name '*.php' -print 2>/dev/null | wc -l | tr -d ' ')"
+# Bundled tools (phpMyAdmin, Adminer…) are not application code: their config must not load the PHP checklist
+PHP_COUNT="$(find "$ROOT" \( "${PRUNE[@]}" -o -iname 'phpmyadmin*' -o -iname 'adminer*' -o -iname 'phppgadmin*' \) -prune \
+  -o -type f -name '*.php' ! -iname 'adminer*.php' -print 2>/dev/null | wc -l | tr -d ' ')"
 if [ "${#COMP[@]}" -gt 0 ] || [ "$PHP_COUNT" -gt 0 ]; then
   add php-mysql "composer.json=${#COMP[@]}, .php files=$PHP_COUNT"
 fi
@@ -118,6 +120,16 @@ join_by_comma() { local out="" x; for x in "$@"; do out+="${out:+, }$x"; done; p
 GIT=false; git -C "$ROOT" rev-parse --is-inside-work-tree >/dev/null 2>&1 && GIT=true
 GIT_ROOT="$($GIT && git -C "$ROOT" rev-parse --show-toplevel)"
 
+# Infrastructure hints: self-hosted PaaS / reverse proxy / CDN (each adds "to verify" items, see SKILL.md)
+declare -a INFRA=()
+mapfile -t COMPOSE_ALL < <(find_files -name 'docker-compose*.yml' -o -name 'docker-compose*.yaml' -o -name 'compose.yml' -o -name 'compose.yaml')
+any_contains 'dokploy-network|dokploy' "${COMPOSE_ALL[@]}" && INFRA+=(dokploy)
+{ any_contains 'traefik\.|image:\s*["'"'"']?traefik' "${COMPOSE_ALL[@]}" || [ -n "$(find_files -name 'traefik.yml' -o -name 'traefik.toml' | head -1)" ]; } && INFRA+=(traefik)
+if any_contains 'cloudflared|cloudflare' "${COMPOSE_ALL[@]}" || [ -n "$(find_files -name 'wrangler.toml' -o -name 'wrangler.json' -o -name 'wrangler.jsonc' | head -1)" ] \
+   || grep -rqliE --include='*.ts' --include='*.js' --include='*.php' --include='*.py' --include='*.go' --exclude-dir={node_modules,vendor,.git,.next} 'cf-connecting-ip' "$ROOT" 2>/dev/null; then
+  INFRA+=(cloudflare)
+fi
+
 # Web root: the project is served as is by a web server, so files written here (report, .claude/) may be downloadable
 WEB_ROOT=false
 case "$ROOT/" in */htdocs/*|*/www/*|*/public_html/*|*/html/*) WEB_ROOT=true ;; esac
@@ -130,8 +142,10 @@ cat <<EOF
   "git_root": "${GIT_ROOT}",
   "web_root": $WEB_ROOT,
   "stacks": $(json_list "${STACKS[@]}"),
+  "infra": $(json_list "${INFRA[@]}"),
   "evidence": { $(join_by_comma "${INDICES[@]}") },
   "lockfiles": $(json_list "${LOCKS[@]}"),
   "available_tools": [ $(join_by_comma "${tools[@]}") ]
 }
 EOF
+exit 0

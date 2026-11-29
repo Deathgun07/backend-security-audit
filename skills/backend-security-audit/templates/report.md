@@ -27,6 +27,21 @@
 <!-- Score = 100 − (25×Critical + 10×High + 4×Medium + 1×Low) for confirmed findings,
      half the weights for "to verify", Info = 0. Floor 0. -->
 
+## Changes since the previous audit
+
+<!-- Only when a previous SECURITY_AUDIT.md existed (re-audit). Otherwise remove this section. -->
+
+**Score: {{OLD}}/100 → {{NEW}}/100** (previous audit: {{date}}, commit `{{hash}}`)
+
+| ID | Title | Previous status | Now |
+|---|---|---|---|
+| SEC-01 | {{title}} | Confirmed | ✅ Fixed (`{{file}}:{{line}}`) |
+| SEC-02 | {{title}} | Confirmed | ❌ Still present |
+| SEC-NN | {{title}} | — | 🆕 New |
+
+### Fixes applied
+- **SEC-01**: {{what changed, with file:line of the fix}}
+
 ## Summary table
 
 | ID | Severity | Title | OWASP | Location | Status |

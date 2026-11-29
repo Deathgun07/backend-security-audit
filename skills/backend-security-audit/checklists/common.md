@@ -41,6 +41,9 @@ Run the appropriate tool if available (reads the lockfile, no modification):
 - Report only **High/Critical** vulnerabilities reachable in production, grouped into a single entry per package.
 - If the tool is missing: a "to verify manually" line with the command to run.
 
+- **Production vs development**: confirm with `bun pm why <pkg>` / `npm explain <pkg>` / `pnpm why <pkg>` that a vulnerable package ships to production; dev/build tools (bundlers, linters, test runners) are Low at most.
+- **Feature actually used**: a framework advisory only matters if the affected feature is used (for Next.js: `next/image` optimizer, `"use cache"`, Server Actions, middleware, i18n, rewrites to external hosts). Say which feature was checked.
+
 ## C5. No rate limiting on authentication — Medium to High (A07)
 Affected endpoints: login, sign-up, OTP / SMS code, password reset, magic link, email verification.
 - **Look for**: `endpoint_auth_rate_limit` output of `grep_patterns.sh`, then read the handler and the middleware.
@@ -72,7 +75,7 @@ Check: extension allowlist **and** content check (magic bytes), max size, regene
 ## C9. Docker / deployment configuration — Medium (A05)
 - DB ports publicly exposed in `docker-compose.yml` (`"5432:5432"`, `"3306:3306"`, `"8090:8090"` without a proxy) → prefer `127.0.0.1:5432:5432`.
 - Default passwords (`POSTGRES_PASSWORD: postgres`, `root/root`).
-- Container run as root without need.
+- Container run as root without need (`container_runs_as_root`: no `USER` in the final stage of the `Dockerfile`, e.g. a backup or cron container).
 - **Build context ships local secrets** (`docker_context_without_dockerignore`, `dockerignore_missing_env`): a `Dockerfile` with `COPY . .` / `ADD . .` and no `.dockerignore` (or one that does not exclude `.env`) sends `.env*`, `.git` and `node_modules` into the build context and into the layers of the stage that copies them. A multi-stage build that only copies the build output into the final image limits the risk, but the builder layers and the build cache still contain the secrets.
 ```dockerfile
 # .dockerignore
@@ -105,6 +108,36 @@ const coupon = generateCoupon(toolArgs.discount)
 // ✅ server-side bound, independent of the model
 const coupon = generateCoupon(Math.min(toolArgs.discount, MAX_DISCOUNT_FOR(user)))
 ```
+
+## C13. Rate limit keyed on a spoofable header — High (A07)
+`xff_first_entry`: the first `X-Forwarded-For` entry (and `trust proxy: true` in Express, `request.access_route[0]` in Flask) is written by the client. A login/OTP limit keyed on it is bypassed by sending a new value on every request; IP allow-lists and audit logs are fooled too.
+```js
+// ❌
+const ip = req.headers["x-forwarded-for"].split(",")[0];
+app.set("trust proxy", true);
+// ✅ trust exactly your proxies (one hop here), or use the header your platform sets (cf-connecting-ip behind Cloudflare only)
+app.set("trust proxy", 1);
+const ip = req.ip;
+```
+- Limit **per account** as well as per IP (failed attempts on one email from many IPs).
+- Only trust `CF-Connecting-IP` / `X-Real-IP` if the origin accepts traffic from that proxy only (see C15).
+
+## C14. Backups — Medium (A05)
+Look in `docker-compose*.yml`, cron files and scripts (`pg_dump`, `mysqldump`, `mongodump`, `restic`, `borg`, volume backups):
+- **Off-server copy**: a backup on the same disk/VPS is lost with it.
+- **Encrypted** at rest and in transit (`restic`/`borg` encryption, `gpg`, S3 SSE), credentials not in the repository.
+- **Dedicated account** with read-only rights (e.g. MySQL `SELECT, LOCK TABLES, SHOW VIEW, EVENT, TRIGGER`), not `root`.
+- **Restore tested** (documented procedure, last test date). No backup found in the repository → "to verify".
+
+## C15. Self-hosted PaaS, reverse proxy and CDN — "to verify" items
+When `detect_stack.sh` reports `infra`, add these checks (each is "to verify" unless the repository proves it):
+| Infra | Check |
+|---|---|
+| Dokploy (`dokploy-network`) | panel port **3000** not exposed publicly (firewall / bind to localhost / behind auth), Dokploy admin with strong password + 2FA, Dokploy kept up to date |
+| Any VPS | SSH: `PermitRootLogin no`, keys only (`PasswordAuthentication no`), fail2ban or equivalent; unattended security updates |
+| Traefik | dashboard / API (`--api.insecure`, port 8080) not public; HTTP → HTTPS redirect; security headers middleware |
+| Cloudflare | origin firewall accepts 80/443 **only from Cloudflare IP ranges** (otherwise the CDN/WAF is bypassed and `CF-Connecting-IP` can be forged); SSL/TLS mode **Full (strict)**, not Flexible; HSTS enabled |
+| Database containers | no published ports (`3306`, `5432`, `27017`) on `0.0.0.0` |
 
 ## OWASP Top 10 (2021) mapping to use in the report
 A01 Access control · A02 Crypto/secrets failures · A03 Injection (SQL, XSS, SSTI, command) · A04 Insecure design · A05 Misconfiguration · A06 Vulnerable components · A07 Authentication · A08 Integrity (deserialization) · A09 Logging · A10 SSRF

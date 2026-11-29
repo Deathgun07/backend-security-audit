@@ -2,6 +2,23 @@
 
 All notable changes to this project are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses [Semantic Versioning](https://semver.org/).
 
+## [2.4.0] - 2026-11-29
+
+Field feedback from a real audit (Next.js + PHP admin tools, self-hosted with Dokploy behind Cloudflare).
+
+### Added
+- `xff_first_entry` (Medium): client IP taken from the first `X-Forwarded-For` entry (JS, PHP, Python, Go), `trust proxy: true` in Express, `request.access_route[0]` in Flask. New checklist entry C13: a rate limit keyed on a spoofable header is bypassable; also limit per account.
+- `container_runs_as_root` (Low): `Dockerfile` whose final stage has no non-root `USER`.
+- `detect_stack.sh`: `"infra"` key (`dokploy`, `traefik`, `cloudflare`). The skill then adds "to verify" items (checklist C15): Dokploy panel port 3000, SSH root/password login, origin firewall limited to Cloudflare, SSL mode Full (strict), HSTS, Traefik dashboard.
+- Checklist C14: backups (off-server copy, encryption, dedicated account instead of root, restore test).
+- **Re-audit mode**: when `SECURITY_AUDIT.md` exists, previous findings keep their IDs and get a status (Fixed / Still present / Changed / New), with a "Changes since the previous audit" section (score before → after, fixes applied). The previous report is kept as `SECURITY_AUDIT-<date>.md`.
+- Dependency alerts are triaged: production vs development (`bun pm why`, `npm explain`, `pnpm why`), and for framework advisories (Next.js) whether the affected feature is used before rating Critical. Go without govulncheck: `go run golang.org/x/vuln/cmd/govulncheck@latest ./...`.
+
+### Changed
+- The rate-limit inventory keeps server code only: `"use client"` files and bundled admin tools (phpMyAdmin, Adminer) are dropped.
+- PHP is no longer detected from bundled tools alone (a phpMyAdmin `config.inc.php` does not load the PHP checklist).
+- `detect_stack.sh` always exits 0 on success.
+
 ## [2.3.0] - 2026-11-17
 
 Supply-chain trust: you should not have to take a security tool on faith.

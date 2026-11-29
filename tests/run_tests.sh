@@ -141,6 +141,14 @@ EXPECTED=(
   '^php/export_users\.php:6:prompt_injection_attempt:Medium'
   '^AGENTS\.md:3:prompt_injection_attempt:Medium'
   '^php/export_users\.php:9:sql_with_superglobal:Critical'
+  # v2.4.0: client IP from a spoofable header, containers as root
+  '^express/ratelimit\.js:7:xff_first_entry:Medium'
+  '^express/ratelimit\.js:3:xff_first_entry:Medium'
+  '^php/throttle\.php:3:xff_first_entry:Medium'
+  '^go/ip\.go:9:xff_first_entry:Medium'
+  '^flask/limits\.py:5:xff_first_entry:Medium'
+  '^Dockerfile:1:container_runs_as_root:Low'
+  '^docker-app/Dockerfile:1:container_runs_as_root:Low'
   # FastAPI
   '^fastapi/main\.py:[0-9]+:jwt_unverified:Critical'
   '^fastapi/main\.py:[0-9]+:cors_wildcard_credentials:High'
@@ -153,7 +161,7 @@ for e in "${EXPECTED[@]}"; do
 done
 
 # False-positive guard: the block-level checks must stay silent on correct code
-FP="$(bash "$SCRIPTS/grep_patterns.sh" "$REPO/tests/fixtures/app-safe" 2>&1 | grep -E 'without_return|parse_error_ignored|without_auth|without_middleware|rule_auth_too_broad|hook_sql_concat|security_definer|shell_command|cors_wildcard_origin|prompt_injection_attempt')"
+FP="$(bash "$SCRIPTS/grep_patterns.sh" "$REPO/tests/fixtures/app-safe" 2>&1 | grep -E 'without_return|parse_error_ignored|without_auth|without_middleware|rule_auth_too_broad|hook_sql_concat|security_definer|shell_command|cors_wildcard_origin|prompt_injection_attempt|xff_first_entry|container_runs_as_root')"
 if [ -z "$FP" ]; then ok=$((ok+1)); else ko=$((ko+1)); echo "FAIL: false positives on app-safe:"; echo "$FP"; fi
 # Express /login (public by nature) must not be flagged
 if grep -q '^express/server\.js:13:write_route_without_middleware' "$OUT"; then ko=$((ko+1)); echo "FAIL: /login flagged"; else ok=$((ok+1)); fi
@@ -167,11 +175,21 @@ if ! grep -q '^# truncated' <<< "$ALL" && [ "$(grep -c ':session_start:Info$' <<
 # The local ignored secret must not be listed with the committed ones
 if grep -q '^local/\.env\.local:1:github_token:Critical' "$OUT"; then ko=$((ko+1)); echo "FAIL: ignored local secret still Critical"; else ok=$((ok+1)); fi
 
+# Rate-limit inventory keeps server code only ("use client" pages and bundled phpMyAdmin are dropped)
+if grep -qE '^(app/login/page\.tsx|phpmyadmin/[^:]*):[0-9]+:endpoint_auth_rate_limit' "$OUT"; then ko=$((ko+1)); echo "FAIL: browser page or phpMyAdmin in the rate-limit inventory"; else ok=$((ok+1)); fi
+
 # Stack detection edge cases
 D="$WORK/.detect"; mkdir -p "$D/htdocs/site" "$D/nextapp/lib/supabase"
 echo '<?php echo 1;' > "$D/htdocs/site/index.php"; echo '{"dependencies":{"next":"15.2.4"}}' > "$D/nextapp/package.json"
 if bash "$SCRIPTS/detect_stack.sh" "$D/htdocs/site" | grep -q '"web_root": true'; then ok=$((ok+1)); else ko=$((ko+1)); echo "FAIL: web_root not detected"; fi
 if bash "$SCRIPTS/detect_stack.sh" "$D/nextapp" | grep -q 'supabase'; then ko=$((ko+1)); echo "FAIL: empty lib/supabase/ detected as Supabase"; else ok=$((ok+1)); fi
+# A bundled phpMyAdmin config is not a PHP application; Dokploy/Traefik are reported as infra; success = exit 0
+mkdir -p "$D/pma/phpmyadmin"; echo '<?php $cfg = [];' > "$D/pma/phpmyadmin/config.inc.php"
+printf 'services:\n  web:\n    labels: ["traefik.enable=true"]\n    networks: [dokploy-network]\n' > "$D/pma/docker-compose.yml"
+DS="$(bash "$SCRIPTS/detect_stack.sh" "$D/pma")"; rc=$?
+if ! grep -q 'php-mysql' <<< "$DS"; then ok=$((ok+1)); else ko=$((ko+1)); echo "FAIL: phpMyAdmin config detected as a PHP app"; fi
+if grep -q '"infra": \["dokploy", "traefik"\]' <<< "$DS"; then ok=$((ok+1)); else ko=$((ko+1)); echo "FAIL: dokploy/traefik not reported as infra"; fi
+if [ "$rc" -eq 0 ]; then ok=$((ok+1)); else ko=$((ko+1)); echo "FAIL: detect_stack.sh exit code $rc"; fi
 
 # No duplicate lines in the output
 if [ -z "$(grep -E '^[^ #].*:[0-9]+:[a-z0-9_]+:(Critical|High|Medium|Low|Info)$' "$OUT" | sort | uniq -d)" ]; then ok=$((ok+1)); else ko=$((ko+1)); echo "FAIL: duplicate lines in the output"; fi

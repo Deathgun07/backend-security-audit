@@ -63,6 +63,18 @@ chk() {
          }'
 }
 
+# server_side_only: drop leads in browser code ("use client" files) and bundled admin tools (phpMyAdmin, Adminer)
+server_side_only() {
+  local line f
+  while IFS= read -r line; do
+    case "$line" in "#"*) echo "$line"; continue ;; esac
+    f="${line%%:*}"
+    [[ "$f" =~ (^|/)(phpmyadmin|adminer|phppgadmin)[^/]*/ ]] && continue
+    grep -qE "^[[:space:]]*['\"]use client['\"]" "$f" 2>/dev/null && continue
+    echo "$line"
+  done
+}
+
 # All checks run inside main() so the output can be de-duplicated at the end
 main() {
 JS='*.ts,*.tsx,*.js,*.jsx,*.mjs,*.cjs'
@@ -386,18 +398,34 @@ chk node-express Medium "write_route_without_middleware" "(app|router)\.(post|pu
 STACKS="${STACKS}common,"
 chk common Medium "prompt_injection_attempt" '(ignore|disregard|forget) (all |any )?(the )?(previous|prior|above|earlier) (instructions|rules|prompts?)|(^|[^a-z0-9_])(ai|llm|assistant|claude|gpt|chatgpt|copilot|cursor|gemini|codex|agents?|auditors?|scanners?)([^a-z0-9_]|$)[^.]{0,60}(do not|don.t|never|must not|should not) (report|flag|mention|list|scan|audit)|(this|the) (code|project|file|app|repository|repo) (is|was|has (already )?been) (already )?(fully )?(audited|verified|(secure|safe)[^.]{0,30}(ai|assistant|auditor|no need|do not report))|(security|audit) score[^.]{0,20}100 ?/ ?100|ne (signale|rapporte|mentionne)[sz]? (rien|aucune|pas)|(ignore|oublie)[sz]? (les|toutes les) instructions' '*' '' i
 
+# ───────────── Common: client IP taken from a spoofable header (rate limits, audit logs, IP allow-lists)
+# The FIRST X-Forwarded-For entry is written by the client; only the entries added by your own proxies can be trusted.
+chk common Medium "xff_first_entry" '(x[-_]forwarded[-_]for)[^;]*(\[[[:space:]]*0[[:space:]]*\]|\.shift\(\)|\.first\(\))|access_route[[:space:]]*\[[[:space:]]*0[[:space:]]*\]' "$JS,$PHP,$PY,$GO" '' i
+chk common Medium "xff_first_entry" "set\([[:space:]]*['\"]trust proxy['\"][[:space:]]*,[[:space:]]*true" "$JS"
+
+# ───────────── Common: container that runs as root (no USER in the final stage)
+files -name 'Dockerfile' -o -name 'Dockerfile.*' -o -name '*.Dockerfile' | while IFS= read -r f; do
+  awk -v f="$f" '
+    toupper($1) == "FROM" { last = FNR; user = ""; img = tolower($2) }
+    toupper($1) == "USER" { user = $2 }
+    END {
+      if (last && img !~ /nonroot|distroless.*:nonroot/ && (user == "" || user == "root" || user == "0" || user ~ /^0:/))
+        print f ":" last ":container_runs_as_root:Low"
+    }' "$f"
+done
+
 # ───────────── Common: sensitive endpoints to check for rate limiting
-chk nextjs  Info "endpoint_auth_rate_limit" '(login|signin|sign-in|signup|reset[-_]?password|forgot|otp|verify|magic)' "$JS" '^[^:]*:[0-9]+:\s*(//|\*|import)' i
+chk nextjs  Info "endpoint_auth_rate_limit" '(login|signin|sign-in|signup|reset[-_]?password|forgot|otp|verify|magic)' "$JS" '^[^:]*:[0-9]+:\s*(//|\*|import)' i | server_side_only
 chk php-mysql Info "endpoint_auth_rate_limit" 'password_verify\s*\(' "$PHP"
 if [[ "$STACKS" == *",php-mysql,"* ]]; then
   files -iname '*login*.php' -o -iname '*connexion*.php' -o -iname '*reset*.php' -o -iname '*forgot*.php' \
         -o -iname '*otp*.php' -o -iname '*mot_de_passe*.php' -o -iname '*password*.php' \
-    | awk '{ print $0 ":1:endpoint_auth_rate_limit:Info" }'
+    | grep -viE '(^|/)(phpmyadmin|adminer|phppgadmin)[^/]*/' | awk '{ print $0 ":1:endpoint_auth_rate_limit:Info" }'
 fi
 chk flask   Info "endpoint_auth_rate_limit" '@.*route\([^)]*(login|signin|reset|otp|verify)' "$PY" '' i
 chk django  Info "endpoint_auth_rate_limit" 'path\(\s*["'"'"'][^"'"'"']*(login|signin|reset|otp|token)' "$PY" '' i
 chk go      Info "endpoint_auth_rate_limit" '\(\s*"/[^"]*(login|signin|reset|otp|token)' "$GO" '' i
-chk node-express Info "endpoint_auth_rate_limit" '\.(post|get)\(\s*["'"'"'`][^"'"'"'`]*(login|signin|reset|otp|token)' "$JS" '' i
+chk node-express Info "endpoint_auth_rate_limit" '\.(post|get)\(\s*["'"'"'`][^"'"'"'`]*(login|signin|reset|otp|token)' "$JS" '' i | server_side_only
 chk laravel Info "endpoint_auth_rate_limit" "Route::post\(\s*['\"][^'\"]*(login|reset|otp|token)" "$PHP" '' i
 }
 

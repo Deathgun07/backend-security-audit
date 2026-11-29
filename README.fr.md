@@ -195,7 +195,7 @@ install.sh                # installeur bash (curl | bash)
 tests/
 ├── fixtures/app-vulnerable/   # application volontairement vulnérable couvrant les 12 stacks
 ├── fixtures/app-safe/         # code correct : garde-fou contre les faux positifs
-├── run_tests.sh               # scripts de détection (116 vérifications)
+├── run_tests.sh               # scripts de détection (127 vérifications)
 └── test_cli.sh                # installeurs (23 vérifications)
 ```
 

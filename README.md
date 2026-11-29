@@ -195,7 +195,7 @@ install.sh                # bash installer (curl | bash)
 tests/
 ├── fixtures/app-vulnerable/   # intentionally vulnerable app covering all 12 stacks
 ├── fixtures/app-safe/         # correct code: guards against false positives
-├── run_tests.sh               # detection scripts (116 checks)
+├── run_tests.sh               # detection scripts (127 checks)
 └── test_cli.sh                # installers (23 checks)
 ```
 
