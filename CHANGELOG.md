@@ -2,6 +2,11 @@
 
 All notable changes to this project are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses [Semantic Versioning](https://semver.org/).
 
+## [2.4.1] - 2026-11-29
+
+### Changed
+- npm releases use **staged publishing**: the release workflow runs `npm stage publish` (Trusted Publishing, automatic provenance) and a maintainer approves each version on npmjs.com with 2FA. A compromised workflow or repository cannot publish on its own. The trusted publisher is configured stage-only, as npm recommends.
+
 ## [2.4.0] - 2026-11-29
 
 Field feedback from a real audit (Next.js + PHP admin tools, self-hosted with Dokploy behind Cloudflare).

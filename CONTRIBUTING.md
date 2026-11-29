@@ -57,5 +57,6 @@ Keep the versions of `package.json`, `.claude-plugin/plugin.json` and `.claude-p
 2. Merge to `main` and wait for CI to be green.
 3. Push the tag: `git tag vX.Y.Z && git push origin vX.Y.Z`.
 
-`release.yml` then tests, attaches `SHA256SUMS` / `install.sh` / the npm tarball to the GitHub release, and publishes to npm with provenance (npm Trusted Publishing: the package's npm settings trust `.github/workflows/release.yml` of this repository). Nobody publishes from a laptop.
+`release.yml` then tests, attaches `SHA256SUMS` / `install.sh` / the npm tarball to the GitHub release, and **stages** the npm package with provenance (npm Trusted Publishing, stage-only: the package's npm settings trust `.github/workflows/release.yml` of this repository).
+4. Approve the staged version on https://www.npmjs.com/package/backend-security-audit (Staged Packages tab, 2FA), or `npm stage list` then `npm stage approve <id>`. Nothing is public before this approval, and nobody publishes from a laptop.
 

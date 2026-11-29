@@ -1,7 +1,8 @@
 name: Release
 
-# On a version tag: test, attach checksums to the GitHub release, publish to npm with provenance.
+# On a version tag: test, attach checksums to the GitHub release, stage the npm package with provenance.
 # npm authentication uses Trusted Publishing (OIDC): no npm token is stored in this repository.
+# The trusted publisher is stage-only: a maintainer must approve each version on npmjs.com with 2FA.
 on:
   push:
     tags: ['v*']
@@ -13,7 +14,7 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write   # attach SHA256SUMS and assets to the GitHub release
-      id-token: write   # npm provenance + Trusted Publishing
+      id-token: write   # npm provenance + Trusted Publishing (stage only)
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -44,11 +45,14 @@ jobs:
             || gh release create "$GITHUB_REF_NAME" --title "$GITHUB_REF_NAME" --notes "See CHANGELOG.md"
           gh release upload "$GITHUB_REF_NAME" SHA256SUMS install.sh backend-security-audit-*.tgz --clobber
 
-      - name: Publish to npm with provenance
+      - name: Stage on npm (a maintainer approves it on npmjs.com with 2FA)
         run: |
-          npm install -g npm@^11.5.1
+          npm install -g npm@^11.15.0
           V="$(node -p 'require("./package.json").version')"
           if npm view "backend-security-audit@$V" version >/dev/null 2>&1; then
-            echo "backend-security-audit@$V is already on npm, nothing to publish"; exit 0
+            echo "backend-security-audit@$V is already on npm, nothing to stage"; exit 0
           fi
-          npm publish --provenance --access public
+          # Staged publishing: nothing is public until a maintainer approves it (npmjs.com → Staged Packages, 2FA).
+          # Provenance is generated automatically by Trusted Publishing.
+          npm stage publish --provenance --access public
+          echo "::notice::backend-security-audit@$V is staged. Approve it on https://www.npmjs.com/package/backend-security-audit (Staged Packages tab) with 2FA."

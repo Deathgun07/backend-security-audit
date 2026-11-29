@@ -67,7 +67,7 @@ curl -fsSL https://raw.githubusercontent.com/Deathgun07/backend-security-audit/m
 
 **运行前先校验。** 每个版本都由 GitHub Actions 从本仓库构建：`SHA256SUMS` 覆盖 `install.sh` 和 npm 包，npm 包附带[来源证明（provenance）](https://docs.npmjs.com/generating-provenance-statements)，可追溯到确切的提交。
 ```bash
-V=2.4.0
+V=2.4.1
 curl -fsSLO https://github.com/Deathgun07/backend-security-audit/releases/download/v$V/install.sh
 curl -fsSLO https://github.com/Deathgun07/backend-security-audit/releases/download/v$V/SHA256SUMS
 sha256sum --check --ignore-missing SHA256SUMS && bash install.sh --ai claude --ref v$V   # macOS: shasum -a 256 -c

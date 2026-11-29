@@ -67,7 +67,7 @@ curl -fsSL https://raw.githubusercontent.com/Deathgun07/backend-security-audit/m
 
 **Verifica antes de ejecutar.** Cada versión la construye GitHub Actions a partir de este repositorio: `SHA256SUMS` cubre `install.sh` y el paquete npm, y el paquete npm lleva una [atestación de procedencia](https://docs.npmjs.com/generating-provenance-statements) que lo vincula al commit exacto.
 ```bash
-V=2.4.0
+V=2.4.1
 curl -fsSLO https://github.com/Deathgun07/backend-security-audit/releases/download/v$V/install.sh
 curl -fsSLO https://github.com/Deathgun07/backend-security-audit/releases/download/v$V/SHA256SUMS
 sha256sum --check --ignore-missing SHA256SUMS && bash install.sh --ai claude --ref v$V   # macOS: shasum -a 256 -c
