@@ -43,7 +43,7 @@ Funciona com **Claude Code, Cursor, Codex CLI, Gemini CLI, GitHub Copilot, Winds
 
 | Tipo | Stacks |
 |---|---|
-| Bancos de dados / BaaS | Supabase (Postgres + RLS), Firebase (Firestore, Realtime Database, Storage, Cloud Functions), PocketBase, MySQL / MariaDB |
+| Bancos de dados / BaaS | Supabase / PostgREST (Postgres + RLS), Firebase (Firestore, Realtime Database, Storage, Cloud Functions), PocketBase, MySQL / MariaDB |
 | Backends | PHP puro, Laravel, Node.js (Express, Fastify, Koa, Hono, NestJS), Next.js, Flask, FastAPI, Django, Go (net/http, Gin, Echo, Fiber, Chi) |
 | Em todos | segredos e `.env` commitados, histórico do git, dependências vulneráveis (`bun audit`, `npm audit`, `composer audit`, `pip-audit`, `govulncheck`), ausência de rate limiting |
 

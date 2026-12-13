@@ -43,7 +43,7 @@
 
 | 类型 | 技术栈 |
 |---|---|
-| 数据库 / BaaS | Supabase（Postgres + RLS）、Firebase（Firestore、Realtime Database、Storage、Cloud Functions）、PocketBase、MySQL / MariaDB |
+| 数据库 / BaaS | Supabase / PostgREST（Postgres + RLS）、Firebase（Firestore、Realtime Database、Storage、Cloud Functions）、PocketBase、MySQL / MariaDB |
 | 后端 | 原生 PHP、Laravel、Node.js（Express、Fastify、Koa、Hono、NestJS）、Next.js、Flask、FastAPI、Django、Go（net/http、Gin、Echo、Fiber、Chi） |
 | 通用 | 已提交的密钥和 `.env`、git 历史、有漏洞的依赖（`bun audit`、`npm audit`、`composer audit`、`pip-audit`、`govulncheck`）、缺少限流 |
 

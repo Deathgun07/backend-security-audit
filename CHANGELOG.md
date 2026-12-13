@@ -2,6 +2,28 @@
 
 All notable changes to this project are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses [Semantic Versioning](https://semver.org/).
 
+## [2.5.1] - 2026-12-13
+
+Field audit feedback (a Next.js + Go + PostgREST project with SQL migrations, deployed with Docker).
+
+### Fixed
+- `grant_to_anon` no longer matches `insert into public.x` ("into" contains "to"): only real `... to anon` / `to public` clauses are flagged.
+- `sql_sprintf_or_concat` (Go) is limited to database query / exec calls: `http.Get("http://…" + port)` is no longer flagged (sqlx `Get` / `Select` still are, with a `&dest` first argument), and identifiers escaped with `pgx.Identifier{…}.Sanitize()` / `QuoteIdentifier` are skipped. Calls with any context argument (`r.Context()`) are now covered.
+- `table_without_rls` is Critical only for tables in an **exposed schema** (`[api] schemas` in `supabase/config.toml`, `PGRST_DB_SCHEMAS`, `db-schemas`; default `public`). Elsewhere (e.g. `private`): `table_without_rls_unexposed_schema` (Low, to verify). The exposed schemas are printed on a `# exposed schemas` line.
+- `api_route_to_check` and `coverage.sh` share the same Next.js route detection: `export const POST = handler`, `export { handler as GET, handler as POST }`, `export const { GET, POST } = handlers`.
+- `find_secrets.sh`: documentation placeholders in connection URLs (`user:motdepasse@`, `[YOUR-PASSWORD]`, `<password>`, `changeme`, `example` hosts…) are `db_url_placeholder` (Info). JWTs found locally are decoded (payload only, no verification, never printed): `role: service_role` → `jwt_service_role` (High), `role: anon` → `jwt_anon_key` (Info).
+
+### Added
+- First-party `vendor/`: a git-tracked `vendor/` without Composer (`autoload.php`, `composer/`) or Go (`modules.txt`) markers is reported on a `# limit:…:first_party_vendor:` line by `grep_patterns.sh` and `find_secrets.sh`, and as `excluded:first_party_vendor` by `coverage.sh`. `INCLUDE_VENDOR=1` scans `vendor/` (all scripts).
+- Self-hosted **PostgREST** detection (`postgrest/postgrest` image, `PGRST_*`, `db-anon-role`): `infra: postgrest` and the Supabase checklist.
+- `coverage.sh` counts PostgREST / Supabase Data API entry points from the SQL migrations: `postgrest-table` (tables and views in exposed schemas reachable by an API role) and `postgrest-rpc` (functions still executable by `PUBLIC`, `anon` or `authenticated`; Supabase default privileges taken into account).
+- Supabase checklist: PostgREST and exposed schemas, RPC default grants, new **S14 shared database role** (setup scripts that rewrite `anon` / `authenticated` / `service_role` into one account, `PGRST_DB_ANON_ROLE` equal to the `db-uri` user, pre-request hooks matching `request.path` bypassed with URL-encoded paths such as `%5F`).
+- `SKILL.md` / report template: warn the user when `SECURITY_AUDIT.md` is not in `.gitignore` / `.dockerignore`; dependency audits must not modify the project (`GOFLAGS=-mod=readonly`, no install / fix / tidy, `git status` compared before and after).
+
+### Changed
+- `SKILL.md`: absolute rules listed in order (6 before 7).
+- Tests: 205 checks (new `tests/fixtures/postgrest`, false-positive guard extended to `grant_to_anon`, `sql_sprintf_or_concat` and `table_without_rls`), with and without ripgrep.
+
 ## [2.5.0] - 2026-12-13
 
 Coverage made explicit, from community feedback: "a file that was never read comes out exactly like a clean file". The report now gives the denominator of the audit.
