@@ -13,6 +13,10 @@
 
 > Read-only static analysis: no project file was modified. Fixes are proposed as diffs.
 
+<!-- If SECURITY_AUDIT.md is not ignored by git (git check-ignore) or by .dockerignore when a Dockerfile copies the context, add:
+> ⚠️ This report is not in `.gitignore` / `.dockerignore`: it lists the project's weaknesses. Add `SECURITY_AUDIT*.md` to both before committing or building an image.
+-->
+
 ## Summary
 
 **Score: {{SCORE}}/100** ({{coverage: complete / partial: 41/52 routes reviewed}}). {{one-sentence verdict}}

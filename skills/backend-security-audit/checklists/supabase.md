@@ -2,6 +2,7 @@
 
 Sources: `supabase/migrations/*.sql`, `supabase/seed.sql`, `supabase/config.toml`, client code (`createClient`), and if the user provides access to **their** database: output of `scripts/scan_rls.sql`.
 Reminder: the `anon` key is public. Anything `anon`/`authenticated` can do via PostgREST, anyone can do with `curl`. RLS is the only barrier.
+Self-hosted **PostgREST** (no Supabase) is audited with this checklist too (`detect_stack.sh` reports `infra: postgrest`): same model (grants, RLS, `/rpc/`), with the anon role named by `PGRST_DB_ANON_ROLE` / `db-anon-role` instead of `anon`. Only the **exposed schemas** are served: `[api] schemas` in `supabase/config.toml`, `PGRST_DB_SCHEMAS` / `db-schemas` (default `public`; the Supabase dashboard can expose more: to verify).
 
 ## S1. Table without RLS — Critical (A01)
 - **Look for**: `create table` in migrations without a matching `alter table ... enable row level security`; section 1 of `scan_rls.sql`.
@@ -16,6 +17,7 @@ create policy "owner read" on public.invoices for select to authenticated
   using ((select auth.uid()) = user_id);
 ```
 - Exception: table intentionally private with no `grant` to anon/authenticated → Low (defense in depth).
+- `table_without_rls` is Critical only for tables in an exposed schema. A table in another schema (e.g. `private`) is reported as `table_without_rls_unexposed_schema` (Low, **to verify**): check that the schema is not added to the exposed schemas in production and that no `grant` / view / `security definer` function exposes it.
 
 ## S2. Policy `USING (true)` / `WITH CHECK (true)` — High to Critical (A01)
 - `for select using (true)`: public read — acceptable only for truly public data (catalog). Otherwise High.
@@ -79,7 +81,7 @@ create policy "upload personal folder" on storage.objects for insert to authenti
 - Bucket without `allowed_mime_types` / `file_size_limit`: Low (uploading HTML/SVG = XSS if served inline).
 
 ## S7. Exposed RPCs — Medium to Critical (A01)
-Any function in `public` is callable via `POST /rest/v1/rpc/<name>` by anon if `EXECUTE` is not revoked (granted to `public` by default).
+Any function in an exposed schema is callable via `POST /rest/v1/rpc/<name>` (PostgREST: `/rpc/<name>`) by anon if `EXECUTE` is not revoked: Postgres grants it to `PUBLIC` by default, and Supabase also grants it to `anon` and `authenticated` through default privileges, so `revoke ... from public` alone is not enough on Supabase. `coverage.sh` lists them as `route:postgrest-rpc` (and tables / views served by the API as `route:postgrest-table`): review each one like an HTTP route.
 - **Look for**: `create function public.` in migrations, section 5 of `scan_rls.sql`, `.rpc('...')` calls.
 - DEFINER function that modifies data (credits, roles, payments) callable by anon/authenticated without internal checks → Critical.
 ```sql
@@ -136,3 +138,16 @@ Same for `plan`, `credits`, `balance`, `is_verified`, `organization_id`.
 
 ## S13. Auth config (`supabase/config.toml`) — Low to Medium (A07)
 `enable_confirmations = false` in prod, `minimum_password_length < 8`, `double_confirm_changes = false`, overly broad redirect URLs (`additional_redirect_urls = ["https://*"]`).
+
+## S14. Shared database role (PostgREST next to a backend) — High to Critical (A01/A05)
+RLS and grants only protect anything if PostgREST requests run as **distinct, low-privilege roles** (`anon`, `authenticated`, or the `PGRST_DB_ANON_ROLE` role) while the backend uses its own account. When PostgREST connects with the same role as the backend, or a setup/install script rewrites the roles into one account, every assumption built on `anon` / `authenticated` / `service_role` breaks: the public API gets the backend's rights (often table owner, which bypasses RLS unless `force row level security`).
+- **Detect**: setup / install / entrypoint scripts (`setup.sh`, `install.sh`, `docker-entrypoint*`, Dockerfile `RUN`) that run `sed` or string replacement on migrations to replace `anon`, `authenticated` or `service_role` by a single account; `PGRST_DB_ANON_ROLE` / `db-anon-role` equal to the user of `PGRST_DB_URI` / `db-uri` or to the backend's `DATABASE_URL` user; `db-uri` connecting as `postgres` / a superuser / the table owner; `grant anon to <backend_user>` style role memberships.
+- **Check**: who owns the tables (owner bypasses RLS), `alter table ... force row level security`, the effective role of an anonymous request (`select current_user` through a test RPC, on the user's own local stack only).
+- **Pre-request hooks** (`db-pre-request` / `PGRST_DB_PRE_REQUEST`) that allow or deny based on a regex over `current_setting('request.path')` or headers are a weak gate: PostgREST decodes URL-encoded paths, so `/rpc/admin%5Freset` or `/my%5Ftable` reach the same object while a naive regex on the raw text may not match. Prefer grants and RLS; if a hook is kept, test it locally with encoded variants (`%5F` for `_`, `%2F`, mixed case, trailing `/`) and report a bypass as **Confirmed** only when the code path is visible end to end.
+```sql
+-- ✅ distinct roles, PostgREST connects as an authenticator that can only switch to them
+create role authenticator login noinherit;
+create role web_anon nologin; grant web_anon to authenticator;
+-- the backend keeps its own role; tables owned by a role that is neither of them
+alter table api.items force row level security;
+```

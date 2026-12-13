@@ -13,16 +13,17 @@ It runs `detect_stack.sh`, `find_secrets.sh` and `grep_patterns.sh` again (same 
 |---|---|
 | `files:<category>:<n>` | candidate files outside excluded directories: `js-ts`, `php`, `python`, `go`, `sql`, `rules-config` (rules, Docker, env, manifests), `templates`, `other-lang` (languages without a checklist), `candidates` (total) |
 | `excluded:dir:<n>:<name>` | files under an excluded directory (`node_modules`, `vendor`, `.next`, `dist`, `build`, `venv`, `pb_data`, `coverage`, `EXCLUDE_DIRS`…) |
+| `excluded:first_party_vendor:<n>:<path>` | a git-tracked `vendor/` without Composer (`autoload.php`, `composer/`) or Go (`modules.txt`) marker: probably your own code (e.g. a bundled SDK), not scanned by default |
 | `excluded:minified` / `binary` | not scanned by the patterns |
 | `excluded:unreadable` | permission denied: never scanned by anything |
 | `excluded:too_large` | over `MAX_FILE_KB` (1024): scanned by the scripts, too big to read by hand |
 | `excluded:depth` | manifests deeper than stack detection looks: a sub-project's stack may be missing |
 | `excluded_file:<reason>:<path>` | each unreadable, too large or too deep file |
-| `routes:<kind>:<n>`, `route:<kind>:<file>:<line>` | HTTP route / handler declarations (Express, NestJS, Next.js route handlers, `pages/api`, Server Actions, Flask/FastAPI decorators, Django `urls.py`, Laravel `routes/`, Go `HandleFunc` / Gin / Echo / chi, PocketBase `routerAdd`, Firebase `onRequest` / `onCall`, plain PHP scripts reading `$_GET` / `$_POST` / `php://input`) |
+| `routes:<kind>:<n>`, `route:<kind>:<file>:<line>` | HTTP route / handler declarations (Express, NestJS, Next.js route handlers, `pages/api`, Server Actions, Flask/FastAPI decorators, Django `urls.py`, Laravel `routes/`, Go `HandleFunc` / Gin / Echo / chi, PocketBase `routerAdd`, Firebase `onRequest` / `onCall`, plain PHP scripts reading `$_GET` / `$_POST` / `php://input`; Supabase / PostgREST: `postgrest-table` = table or view in an exposed schema reachable by an API role, `postgrest-rpc` = function in an exposed schema still executable by `PUBLIC` / `anon` / `authenticated`, both read from the SQL migrations in order) |
 | `limit:<script>:<kind>:<subject>:<detail>:<lift>` | a limit hit by a script, with how to lift it |
 | `summary:…` | the totals, for the summary line |
 
-Route detection is a heuristic: dynamic registration, other routers (tRPC, GraphQL resolvers, Remix, SvelteKit, Rails…) are not counted. Add the ones you find while reading to the "detected" column and say they were found by hand. `include()` lines in Django `urls.py` are mounts, not routes.
+Route detection is a heuristic: dynamic registration, other routers (tRPC, GraphQL resolvers, Remix, SvelteKit, Rails…) are not counted. Add the ones you find while reading to the "detected" column and say they were found by hand. `include()` lines in Django `urls.py` are mounts, not routes. PostgREST entry points come from the migrations only: grants made outside them (dashboard, manual SQL) are not seen, so confirm with `scan_rls.sql` when the user gives access to their database.
 
 ## 2. Keep a ledger while reading
 
@@ -55,6 +56,7 @@ Statement format: `Coverage: partial: 41/52 routes reviewed, 212 of 1,289 candid
 | `find_secrets:depth` | `.env` files deeper than 3 levels not checked against `.gitignore` | rerun `find_secrets.sh` on their folder |
 | `detect_stack:depth` | a sub-project's stack may be missing, so its checklist was not loaded | rerun `detect_stack.sh` on the subfolder, or add the stack by hand |
 | `detect_stack:sql_cap` | only 50 SQL files read for MySQL detection | add `mysql` to the stack list if the schema is MySQL |
+| `first_party_vendor` (`excluded:first_party_vendor`, `limit:…:first_party_vendor`) | first-party code under `vendor/` not scanned | rerun the three scripts with `INCLUDE_VENDOR=1` (this also scans any third-party `vendor/`) |
 | `excluded:dir` | third-party or build output not audited | covered by the dependency audit; if a `build/` or `dist/` folder holds your own source, read it by hand |
 | `excluded:unreadable` | never scanned | rerun with read access, or list the files as Not verified |
 | `excluded:too_large` | scanned, not read by hand | check whether it is generated; read the parts the leads point to |
