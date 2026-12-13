@@ -2,6 +2,20 @@
 
 All notable changes to this project are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses [Semantic Versioning](https://semver.org/).
 
+## [2.5.0] - 2026-12-13
+
+Coverage made explicit, from community feedback: "a file that was never read comes out exactly like a clean file". The report now gives the denominator of the audit.
+
+### Added
+- `scripts/coverage.sh`: candidate files per category (JS/TS, PHP, Python, Go, SQL, rules/config, templates, languages without a checklist), files excluded and why (excluded directories with file counts, minified, binary, unreadable, over `MAX_FILE_KB`, manifests beyond the stack detection depth), HTTP route declarations per stack (`route:<kind>:<file>:<line>`: Express/NestJS, Next.js route handlers, `pages/api` and Server Actions, Flask/FastAPI, Django `urls.py`, Laravel, Go, PocketBase, Firebase Functions, plain PHP endpoints), every limit hit by the other scripts, and a `summary:` line. Works with and without ripgrep. Saved script outputs can be passed instead of running the scripts again.
+- Mandatory **Coverage** section in the report (template and example): files scanned vs read by hand, exclusions with their consequence, routes detected vs reviewed with the unreviewed ones listed, limits hit with how to lift them, and a coverage statement in the header and next to the score. New `checklists/coverage.md` (reading ledger, complete / partial / limited, lift for each limit).
+- `SKILL.md`: step 4 "Measure coverage" and rule 8: anything not read is listed as not verified, never implied clean; partial coverage is stated next to the score.
+- `find_secrets.sh`: `HISTORY_MAX` (commits listed per history pattern, default 500, `0` = no limit).
+
+### Changed
+- Every limit is reported on a stable line `# limit:<script>:<kind>:<subject>:<detail>:<how to lift it>`. `grep_patterns.sh` truncation now uses it (it replaces `# truncated: …`); `find_secrets.sh` reports the history cap, `.env` files deeper than the not-ignored check, and a missing git repository; `detect_stack.sh` has a `"limits"` key (depth limit, SQL file cap).
+- Tests: 167 checks (coverage counts, excluded directory, binary, too large, unreadable, depth limit, lowered `MAX_PER_PATTERN`, history cap) with and without ripgrep; `tests/test_cli.sh` checks that `coverage.sh` is installed.
+
 ## [2.4.1] - 2026-11-29
 
 ### Changed
