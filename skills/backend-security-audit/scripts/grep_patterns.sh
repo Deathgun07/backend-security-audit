@@ -11,6 +11,8 @@
 #   MAX_PER_PATTERN  max lines per Medium/Low/Info pattern (default 40, 0 = no limit).
 #                    Critical and High lines are never truncated.
 #   EXCLUDE_DIRS     extra comma-separated directory names to skip (e.g. archives,old,backup).
+#   INCLUDE_VENDOR=1 scan vendor/ folders too (excluded by default as third-party code; a git-tracked vendor/
+#                    without Composer/Go vendoring markers is reported on a "# limit:…:first_party_vendor:" line).
 #   NO_RG=1          force the grep fallback even if ripgrep is installed.
 # Requires: bash ≥ 4, grep, awk (ripgrep used if present). Read-only.
 set -uo pipefail
@@ -21,6 +23,7 @@ MAX_PER_PATTERN="${MAX_PER_PATTERN:-40}"
 cd "$ROOT" 2>/dev/null || { echo "directory not found: $ROOT" >&2; exit 1; }
 
 EXCL_DIRS=(node_modules vendor .git .next dist build venv .venv __pycache__ pb_data coverage .claude)
+if [ "${INCLUDE_VENDOR:-0}" = 1 ]; then _k=(); for d in "${EXCL_DIRS[@]}"; do [ "$d" = vendor ] || _k+=("$d"); done; EXCL_DIRS=("${_k[@]}"); fi
 if [ -n "${EXCLUDE_DIRS:-}" ]; then IFS=',' read -ra _extra <<< "$EXCLUDE_DIRS"; EXCL_DIRS+=("${_extra[@]}"); fi
 GREP_EXCL=(); for d in "${EXCL_DIRS[@]}"; do GREP_EXCL+=(--exclude-dir="$d"); done
 HAS_RG=false; [ "${NO_RG:-0}" != 1 ] && command -v rg >/dev/null 2>&1 && HAS_RG=true
@@ -77,6 +80,40 @@ server_side_only() {
   done
 }
 
+# first_party_vendor: git-tracked vendor/ folders without a third-party vendoring marker
+# (Composer: vendor/autoload.php or vendor/composer/, Go: vendor/modules.txt). They look like first-party code.
+first_party_vendor() {
+  git rev-parse --is-inside-work-tree >/dev/null 2>&1 || return 0
+  find . \( -name node_modules -o -name .git \) -prune -o -type d -name vendor -print -prune 2>/dev/null | sed 's|^\./||' | sort \
+    | while IFS= read -r v; do
+        { [ -f "$v/autoload.php" ] || [ -d "$v/composer" ] || [ -f "$v/modules.txt" ]; } && continue
+        [ -n "$(git ls-files -- "$v" 2>/dev/null | head -1)" ] && echo "$v"
+      done
+}
+
+# exposed_schemas: schemas served by PostgREST / the Supabase Data API, from supabase/config.toml ([api] schemas),
+# PGRST_DB_SCHEMAS / PGRST_DB_SCHEMA (compose, env, Dockerfile) or db-schemas in a PostgREST config. Default: public.
+# Sets EXPOSED_SCHEMAS (space-separated, lower case) and EXPOSED_SRC.
+exposed_schemas() {
+  local f v line s=""
+  EXPOSED_SRC=""
+  while IFS= read -r f; do
+    v="$(awk '/^[[:space:]]*\[/ { sec = $0; gsub(/[[:space:]]/, "", sec) }
+              sec == "[api]" && /^[[:space:]]*schemas[[:space:]]*=/ { on = 1 }
+              on { print; if ($0 ~ /\]/) on = 0 }' "$f" | grep -oE '"[A-Za-z0-9_]+"' | tr -d '"' | tr '\n' ' ')"
+    [ -n "$v" ] && { s+="$v "; EXPOSED_SRC+="${EXPOSED_SRC:+, }${f#./}"; }
+  done < <(find . \( -name node_modules -o -name .git \) -prune -o -type f -path '*supabase/config.toml' -print 2>/dev/null | sort)
+  while IFS= read -r line; do
+    f="${line%%:*}"
+    v="$(sed -E 's/^[^:]*:.*(PGRST_DB_SCHEMAS?|db-schemas?)["'"'"']?[[:space:]]*[:=][[:space:]]*["'"'"']?//' <<< "$line" | tr ',' ' ')"
+    [ -n "${v// /}" ] && { s+="$v "; EXPOSED_SRC+="${EXPOSED_SRC:+, }${f#./}"; }
+  done < <(grep -rIoE --exclude-dir=node_modules --exclude-dir=.git --include='*.yml' --include='*.yaml' --include='.env*' \
+             --include='*.env' --include='*.conf' --include='Dockerfile*' --include='*.toml' \
+             -e '(PGRST_DB_SCHEMAS?|db-schemas?)["'"'"']?[[:space:]]*[:=][[:space:]]*["'"'"']?[A-Za-z0-9_, ]+' . 2>/dev/null | sort -u)
+  EXPOSED_SCHEMAS="$(tr 'A-Z' 'a-z' <<< "$s" | tr ' ' '\n' | grep -E '^[a-z0-9_]+$' | awk '!seen[$0]++' | paste -sd' ' -)"
+  [ -n "$EXPOSED_SCHEMAS" ] || { EXPOSED_SCHEMAS=public; EXPOSED_SRC=default; }
+}
+
 # All checks run inside main() so the output can be de-duplicated at the end
 main() {
 JS='*.ts,*.tsx,*.js,*.jsx,*.mjs,*.cjs'
@@ -86,6 +123,7 @@ PY='*.py'
 ENVF='.env*,*.ts,*.tsx,*.js,*.mjs'
 TPL='*.html,*.jinja,*.jinja2,*.j2'
 PBJS='*.pb.js,*.js,*.json'
+NEXT_ROUTE_RE='export[[:space:]]+((async[[:space:]]+)?function|const|let|var)[[:space:]]+(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)([^A-Za-z0-9_]|$)|export[[:space:]]+(const[[:space:]]*)?\{([^}]*[^A-Za-z0-9_])?(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)([^A-Za-z0-9_]|$)'
 
 # ───────────── Next.js / Node
 chk nextjs Critical "secret_in_public_env"     '(NEXT_PUBLIC|EXPO_PUBLIC|VITE|REACT_APP)_[A-Z0-9_]*(SECRET|SERVICE_ROLE|PRIVATE|PASSWORD|DB_|DATABASE)' "$ENVF"
@@ -103,7 +141,8 @@ chk nextjs Medium  "open_redirect"          'redirect\(\s*(req|request|searchPar
 chk nextjs Low    "non_crypto_random"            'Math\.random\(\).*(token|code|otp|secret|password|id)'          "$JS" '' i
 chk nextjs Low    "sensitive_data_logged"          'console\.(log|info|debug)\(.*(password|token|secret|authorization)' "$JS" '' i
 chk nextjs Info     "server_action_to_check"     "^\s*['\"]use server['\"]"                                        "$JS"
-chk nextjs Info     "api_route_to_check"         'export\s+(async\s+)?function\s+(GET|POST|PUT|PATCH|DELETE)\b'   "$JS"
+# Same detection as coverage.sh (nextjs-route): export function / const GET…, export const { GET, POST } = …, export { h as GET }
+chk nextjs Info     "api_route_to_check"         "$NEXT_ROUTE_RE"                                                  "$JS"
 chk nextjs High     "next_version_cve_2025_29927"  '"next"\s*:\s*"[~^]?(1[0-3]\.|14\.([01]\.|2\.([0-9]|1[0-9]|2[0-4])([^0-9]|$))|15\.([01]\.|2\.[0-2]([^0-9]|$)))' 'package.json'
 chk nextjs Medium   "middleware_matcher_narrow"    "matcher\s*:\s*(\[\s*[\"'][/A-Za-z0-9_-]*[\"']\s*\]|[\"'][/A-Za-z0-9_-]*[\"']\s*[,}])"  "$JS"
 chk nextjs Info     "middleware_matcher"           'matcher\s*:'                                                     "$JS"
@@ -114,22 +153,31 @@ chk supabase High    "policy_using_true"          'using\s*\(\s*true\s*\)'      
 chk supabase High    "policy_with_check_true"     'with\s+check\s*\(\s*true\s*\)'                                   "$SQL" '' i
 chk supabase High    "policy_user_metadata"       "user_metadata"                                                   "$SQL" '' i
 chk supabase High    "security_definer"           'security\s+definer'                                              "$SQL" 'search_path' i
-chk supabase Medium  "grant_to_anon"       '(to|grant[^;]*to)\s+(anon|public)\b'                             "$SQL" 'schema|usage' i
+# "to" must be a whole word ("insert into public.x" is not a grant) and the role must not be a schema ("to public.x")
+chk supabase Medium  "grant_to_anon"       '(^|[^a-z0-9_])to[[:space:]]+(anon|public)([^a-z0-9_.]|$)'        "$SQL" 'schema|usage' i
 chk supabase Medium  "grant_all"                  'grant\s+all'                                                     "$SQL" '' i
 chk supabase Medium  "bucket_public"              "(public\s*[:=]\s*true|insert\s+into\s+storage\.buckets[^;]*true)" "$SQL,$JS" '' i
 chk supabase Medium  "edge_function_verify_jwt_off" 'verify_jwt\s*=\s*false'                                        '*.toml'
 chk supabase High     "view_without_security_invoker" 'create\s+(or\s+replace\s+)?view'                            "$SQL" 'security_invoker' i
 chk supabase Info     "rpc_called"                '\.rpc\(\s*['"'"'"]'                                              "$JS"
 chk supabase Info     "service_role_server_to_check" '(service_role|SERVICE_ROLE)'                              "$JS" 'use client'
-# Supabase tables created without "enable row level security" in any migration
+# Supabase / PostgREST tables created without "enable row level security" in any migration.
+# Only tables in an exposed schema (served by the API) are Critical; elsewhere: Low, to verify (reachable only if exposed or granted).
 if [[ "$STACKS" == *",supabase,"* ]]; then
   MIG=(); while IFS= read -r f; do MIG+=("$f"); done < <(find . -path ./node_modules -prune -o -type f -path '*supabase/migrations/*.sql' -print 2>/dev/null | sort)
+  [ "${#MIG[@]}" -gt 0 ] || while IFS= read -r f; do MIG+=("$f"); done < <(find . -path ./node_modules -prune -o -type f -path '*/migrations/*.sql' -print 2>/dev/null | sort)
   if [ "${#MIG[@]}" -gt 0 ]; then
+    exposed_schemas
+    echo "# exposed schemas (PostgREST / Supabase Data API): ${EXPOSED_SCHEMAS// /,} (source: $EXPOSED_SRC); tables without RLS elsewhere: table_without_rls_unexposed_schema (to verify)"
     grep -HniE 'create[[:space:]]+table' "${MIG[@]}" 2>/dev/null | while IFS=: read -r f l txt; do
-      t="$(printf '%s' "$txt" | tr 'A-Z' 'a-z' | sed -E 's/.*create[[:space:]]+table[[:space:]]+(if[[:space:]]+not[[:space:]]+exists[[:space:]]+)?("?[a-z0-9_]+"?\.)?"?([a-z0-9_]+).*/\3/')"
+      st="$(printf '%s' "$txt" | tr 'A-Z' 'a-z' | sed -E 's/.*create[[:space:]]+table[[:space:]]+(if[[:space:]]+not[[:space:]]+exists[[:space:]]+)?(("?[a-z0-9_]+"?)\.)?"?([a-z0-9_]+).*/\3|\4/')"
+      [[ "$st" == *"|"* ]] || continue
+      sch="${st%%|*}"; sch="${sch//\"/}"; t="${st#*|}"
       [ -n "$t" ] || continue
       grep -qiE "alter[[:space:]]+table[[:space:]]+(if[[:space:]]+exists[[:space:]]+)?(only[[:space:]]+)?(\"?[a-z0-9_]+\"?\.)?\"?${t}\"?[[:space:]]+enable[[:space:]]+row[[:space:]]+level[[:space:]]+security" "${MIG[@]}" \
-        || echo "${f#./}:$l:table_without_rls:Critical"
+        && continue
+      if [[ " $EXPOSED_SCHEMAS " == *" ${sch:-public} "* ]]; then echo "${f#./}:$l:table_without_rls:Critical"
+      else echo "${f#./}:$l:table_without_rls_unexposed_schema:Low"; fi
     done
   fi
 fi
@@ -241,7 +289,8 @@ chk django Info     "object_by_id_to_check"      '\.(get|filter)\(\s*(pk|id)\s*=
 
 # ───────────── Go
 GO='*.go'
-chk go Critical "sql_sprintf_or_concat"            '\.(Query|QueryRow|Exec|QueryContext|QueryRowContext|ExecContext|Raw|Where|Select|Get)\(\s*(ctx\s*,\s*)?(fmt\.Sprintf|"[^"]*"\s*\+)' "$GO"
+# DB query / exec calls only (sqlx Get/Select need a &dest first: http.Get is not a lead); identifiers escaped with pgx.Identifier{…}.Sanitize() / pq.QuoteIdentifier are not leads
+chk go Critical "sql_sprintf_or_concat"            '\.(Query|QueryRow|Exec|QueryContext|QueryRowContext|ExecContext|Raw|Where|Prepare|PrepareContext|NamedExec|NamedQuery)\(\s*([A-Za-z_][A-Za-z0-9_.]*(\(\))?\s*,\s*)?(fmt\.Sprintf|"[^"]*"\s*\+)|\.(Get|Select|GetContext|SelectContext)\(\s*([A-Za-z_][A-Za-z0-9_.]*(\(\))?\s*,\s*)?&[A-Za-z_][A-Za-z0-9_.]*\s*,\s*(fmt\.Sprintf|"[^"]*"\s*\+)' "$GO" 'Sanitize\(\)|Quote(Identifier|Literal)\(|QuoteIdent'
 chk go High    "sql_built_with_sprintf"            'fmt\.Sprintf\(\s*"[^"]*(SELECT|INSERT|UPDATE|DELETE|WHERE)'      "$GO" '' i
 chk go Critical "jwt_none_or_unverified"           '(UnsafeAllowNoneSignatureType|SigningMethodNone|ParseUnverified)' "$GO"
 chk go Info     "jwt_parse_to_check"             'jwt\.Parse(WithClaims)?\('                                       "$GO"
@@ -415,6 +464,13 @@ files -name 'Dockerfile' -o -name 'Dockerfile.*' -o -name '*.Dockerfile' | while
         print f ":" last ":container_runs_as_root:Low"
     }' "$f"
 done
+
+# ───────────── vendor/ folders that look first-party are excluded with the third-party ones: say so
+if [ "${INCLUDE_VENDOR:-0}" != 1 ]; then
+  first_party_vendor | while IFS= read -r v; do
+    echo "# limit:grep_patterns:first_party_vendor:$v/:git-tracked vendor folder without Composer or Go vendoring markers (first-party code?) not scanned:INCLUDE_VENDOR=1"
+  done
+fi
 
 # ───────────── Common: sensitive endpoints to check for rate limiting
 chk nextjs  Info "endpoint_auth_rate_limit" '(login|signin|sign-in|signup|reset[-_]?password|forgot|otp|verify|magic)' "$JS" '^[^:]*:[0-9]+:\s*(//|\*|import)' i | server_side_only

@@ -15,6 +15,13 @@ cp -R "$REPO/tests/fixtures/app-vulnerable/." "$WORK/"
   echo "NEXT_PUBLIC_SUPABASE_SERVICE_ROLE_KEY=faux"
   echo "STRIPE_SECRET_KEY=sk_""live_""FAUXFAUXFAUXFAUXFAUX0000"
 } > "$WORK/.env"
+# v2.5.1: Supabase-style JWTs (service_role / anon) and a real-looking connection URL, built at test time
+b64url() { printf '%s' "$1" | base64 | tr -d '=\n' | tr '/+' '_-'; }
+JH="$(b64url '{"alg":"HS256","typ":"JWT"}')"; JS="FAUXFAUXFAUXFAUXFAUXFAUX"
+mkdir -p "$WORK/lib"
+{ echo "export const serviceKey = \"$JH.$(b64url '{"iss":"supabase","role":"service_role","exp":1999999999}').$JS\";"
+  echo "export const publicKey = \"$JH.$(b64url '{"iss":"supabase","role":"anon","exp":1999999999}').$JS\";"; } > "$WORK/lib/keys.ts"
+echo "DATABASE_URL=postgres://app:FAUX""Qm7vT2pLx9@db:5432/app" > "$WORK/deploy.env"
 git -C "$WORK" init -q && git -C "$WORK" add -A \
   && git -C "$WORK" -c user.name=test -c user.email=test@example.invalid commit -qm fixture
 
@@ -151,6 +158,17 @@ EXPECTED=(
   '^docker-app/Dockerfile:1:container_runs_as_root:Low'
   # v2.5.0: detect_stack.sh reports its limits (none on the fixture)
   '"limits": \[\]'
+  # v2.5.1: field audit feedback
+  '^app/api/hook/route\.ts:2:api_route_to_check:Info'
+  '^app/api/legacy/route\.ts:2:api_route_to_check:Info'
+  '^go/main\.go:54:sql_sprintf_or_concat:Critical'
+  '^docs/SETUP\.md:5:db_url_placeholder:Info'
+  '^docs/SETUP\.md:6:db_url_placeholder:Info'
+  '^docs/SETUP\.md:7:db_url_placeholder:Info'
+  '^deploy\.env:1:db_url_with_password:High'
+  '^lib/keys\.ts:1:jwt_service_role:High'
+  '^lib/keys\.ts:2:jwt_anon_key:Info'
+  '^# exposed schemas \(PostgREST / Supabase Data API\): public \(source: default\)'
   # FastAPI
   '^fastapi/main\.py:[0-9]+:jwt_unverified:Critical'
   '^fastapi/main\.py:[0-9]+:cors_wildcard_credentials:High'
@@ -163,8 +181,13 @@ for e in "${EXPECTED[@]}"; do
 done
 
 # False-positive guard: the block-level checks must stay silent on correct code
-FP="$(bash "$SCRIPTS/grep_patterns.sh" "$REPO/tests/fixtures/app-safe" 2>&1 | grep -E 'without_return|parse_error_ignored|without_auth|without_middleware|rule_auth_too_broad|hook_sql_concat|security_definer|shell_command|cors_wildcard_origin|prompt_injection_attempt|xff_first_entry|container_runs_as_root')"
+SAFE="$(bash "$SCRIPTS/grep_patterns.sh" "$REPO/tests/fixtures/app-safe" 2>&1)"
+FP="$(grep -E 'without_return|parse_error_ignored|without_auth|without_middleware|rule_auth_too_broad|hook_sql_concat|security_definer|shell_command|cors_wildcard_origin|prompt_injection_attempt|xff_first_entry|container_runs_as_root|grant_to_anon|sql_sprintf_or_concat|table_without_rls:' <<< "$SAFE")"
 if [ -z "$FP" ]; then ok=$((ok+1)); else ko=$((ko+1)); echo "FAIL: false positives on app-safe:"; echo "$FP"; fi
+# v2.5.1: a table without RLS in a schema the API does not serve is a lead to verify, not Critical
+if grep -q '^supabase/migrations/20250101000000_init\.sql:10:table_without_rls_unexposed_schema:Low$' <<< "$SAFE"; then ok=$((ok+1)); else ko=$((ko+1)); echo "FAIL: private schema table not reported as unexposed"; fi
+# Placeholders and anon JWTs are not High; no JWT left undecoded
+if grep -qE '^docs/SETUP\.md:[0-9]+:db_url_with_password|^lib/keys\.ts:[0-9]+:jwt_to_decode' "$OUT"; then ko=$((ko+1)); echo "FAIL: placeholder URL or decoded JWT still High"; else ok=$((ok+1)); fi
 # Express /login (public by nature) must not be flagged
 if grep -q '^express/server\.js:13:write_route_without_middleware' "$OUT"; then ko=$((ko+1)); echo "FAIL: /login flagged"; else ok=$((ok+1)); fi
 
@@ -196,10 +219,13 @@ if [ "$rc" -eq 0 ]; then ok=$((ok+1)); else ko=$((ko+1)); echo "FAIL: detect_sta
 # ── Coverage (v2.5.0): candidate files, exclusions, routes, limits hit. Extra files are added after $OUT was produced.
 COV="$(bash "$SCRIPTS/coverage.sh" "$WORK" 2>&1)"
 for e in '^files:js-ts:[0-9]+$' '^files:php:[0-9]+$' '^files:python:[0-9]+$' '^files:go:2$' '^files:sql:2$' '^files:candidates:[0-9]+$' \
-         '^routes:express:4$' '^routes:nextjs-route:2$' '^routes:nextjs-action:1$' '^routes:flask-fastapi:4$' '^routes:django:3$' \
-         '^routes:laravel:3$' '^routes:go:4$' '^routes:pocketbase:1$' '^routes:firebase-function:2$' '^routes:php:4$' '^routes:total:28$' \
+         '^routes:express:4$' '^routes:nextjs-action:1$' '^routes:flask-fastapi:4$' '^routes:django:3$' \
+         '^routes:laravel:3$' '^routes:go:4$' '^routes:pocketbase:1$' '^routes:firebase-function:2$' '^routes:php:4$' '^routes:total:35$' \
          '^route:express:express/server\.js:23$' '^route:go:go/main\.go:29$' '^route:django:django/shop/urls\.py:10$' \
-         '^limit:grep_patterns:truncated:session_start:40 of [0-9]+ Info leads shown:MAX_PER_PATTERN=0$' '^summary:candidates=[0-9]+ .* routes=28 limits=1$'; do
+         '^route:nextjs-route:app/api/hook/route\.ts:2$' '^route:nextjs-route:app/api/legacy/route\.ts:2$' '^routes:nextjs-route:4$' \
+         '^routes:postgrest-table:4$' '^routes:postgrest-rpc:1$' '^route:postgrest-rpc:supabase/migrations/20250101000000_init\.sql:20$' \
+         '^route:postgrest-table:supabase/migrations/20250101000000_init\.sql:10$' '^# PostgREST / Supabase Data API: exposed schemas public ' \
+         '^limit:grep_patterns:truncated:session_start:40 of [0-9]+ Info leads shown:MAX_PER_PATTERN=0$' '^summary:candidates=[0-9]+ .* routes=35 limits=1$'; do
   if grep -qE -- "$e" <<< "$COV"; then ok=$((ok+1)); else ko=$((ko+1)); echo "FAIL (coverage): $e"; fi
 done
 # include(...) in urls.py is a mount point, not a route
@@ -232,6 +258,45 @@ if grep -qE '^# limit:find_secrets:git_history:stripe_live:1 commits listed' <<<
 NOGIT="$(mktemp -d)"; echo 'x' > "$NOGIT/a.js"
 if grep -q '^# limit:find_secrets:no_git:' <<< "$(bash "$SCRIPTS/find_secrets.sh" "$NOGIT")"; then ok=$((ok+1)); else ko=$((ko+1)); echo "FAIL: missing git not reported"; fi
 rm -rf "$NOGIT"
+
+# ── v2.5.1: self-hosted PostgREST (fixture tests/fixtures/postgrest): stack, exposed schemas, entry points
+PG="$REPO/tests/fixtures/postgrest"
+PGD="$(bash "$SCRIPTS/detect_stack.sh" "$PG")"; PGG="$(bash "$SCRIPTS/grep_patterns.sh" "$PG" supabase)"; PGC="$(bash "$SCRIPTS/coverage.sh" "$PG")"
+for e in '"stacks": \["supabase"\]' '"infra": \["postgrest"\]'; do
+  if grep -qE -- "$e" <<< "$PGD"; then ok=$((ok+1)); else ko=$((ko+1)); echo "FAIL (postgrest detect): $e"; fi
+done
+for e in '^# exposed schemas .*: api \(source: docker-compose\.yml\)' '^migrations/0001_init\.sql:6:table_without_rls:Critical$' \
+         '^migrations/0001_init\.sql:12:table_without_rls_unexposed_schema:Low$' '^migrations/0001_init\.sql:13:table_without_rls_unexposed_schema:Low$'; do
+  if grep -qE -- "$e" <<< "$PGG"; then ok=$((ok+1)); else ko=$((ko+1)); echo "FAIL (postgrest patterns): $e"; fi
+done
+for e in '^routes:postgrest-table:1$' '^routes:postgrest-rpc:2$' '^route:postgrest-table:migrations/0001_init\.sql:6$' \
+         '^route:postgrest-rpc:migrations/0001_init\.sql:15$' '^route:postgrest-rpc:migrations/0001_init\.sql:22$' '^routes:total:3$'; do
+  if grep -qE -- "$e" <<< "$PGC"; then ok=$((ok+1)); else ko=$((ko+1)); echo "FAIL (postgrest coverage): $e"; fi
+done
+# Supabase: exposed schemas read from supabase/config.toml ([api] schemas, multi-line array)
+mkdir -p "$D/sb/supabase/migrations"
+printf '[db]\nport = 54322\n\n[api]\nenabled = true\nschemas = [\n  "public",\n  "api",\n]\n' > "$D/sb/supabase/config.toml"
+printf 'create table api.orders (id int);\ncreate table internal.jobs (id int);\n' > "$D/sb/supabase/migrations/20250101000000_init.sql"
+SB="$(bash "$SCRIPTS/grep_patterns.sh" "$D/sb" supabase)"
+if grep -q '^supabase/migrations/20250101000000_init\.sql:1:table_without_rls:Critical$' <<< "$SB" \
+   && grep -q '^supabase/migrations/20250101000000_init\.sql:2:table_without_rls_unexposed_schema:Low$' <<< "$SB" \
+   && grep -q 'public,api (source: supabase/config\.toml)' <<< "$SB"; then ok=$((ok+1)); else ko=$((ko+1)); echo "FAIL: exposed schemas from supabase/config.toml"; echo "$SB"; fi
+
+# ── v2.5.1: vendor/ that looks first-party (git-tracked, no Composer/Go marker) is reported, third-party vendor/ is not
+V="$D/fpv"; mkdir -p "$V/vendor/sdk" "$V/tp/vendor/acme"
+echo '{"dependencies":{"next":"16.0.0"}}' > "$V/package.json"
+echo 'export function run(input) { return eval(input); }' > "$V/vendor/sdk/client.js"
+echo '<?php // composer' > "$V/tp/vendor/autoload.php"; echo '<?php eval($_GET["x"]);' > "$V/tp/vendor/acme/lib.php"
+git -C "$V" init -q && git -C "$V" add -A && git -C "$V" -c user.name=test -c user.email=test@example.invalid commit -qm v
+VG="$(bash "$SCRIPTS/grep_patterns.sh" "$V" nextjs)"; VS="$(bash "$SCRIPTS/find_secrets.sh" "$V")"; VC="$(bash "$SCRIPTS/coverage.sh" "$V" nextjs)"
+VI="$(INCLUDE_VENDOR=1 bash "$SCRIPTS/grep_patterns.sh" "$V" nextjs)"
+check_v() { if [ "$2" = 0 ]; then ok=$((ok+1)); else ko=$((ko+1)); echo "FAIL (vendor): $1"; fi; }
+grep -q '^# limit:grep_patterns:first_party_vendor:vendor/:.*:INCLUDE_VENDOR=1$' <<< "$VG"; check_v "limit in grep_patterns" $?
+grep -q '^# limit:find_secrets:first_party_vendor:vendor/:' <<< "$VS"; check_v "limit in find_secrets" $?
+grep -q '^excluded:first_party_vendor:1:vendor/ ' <<< "$VC" && grep -q '^limit:grep_patterns:first_party_vendor:vendor/:' <<< "$VC"; check_v "coverage surfaces it" $?
+! grep -q 'tp/vendor' <<< "$VG$VS$VC"; check_v "third-party vendor not reported" $?
+! grep -q '^vendor/sdk/client\.js:' <<< "$VG"; check_v "not scanned by default" $?
+grep -q '^vendor/sdk/client\.js:1:eval_or_new_Function:High$' <<< "$VI" && ! grep -q 'first_party_vendor' <<< "$VI"; check_v "INCLUDE_VENDOR=1 scans it" $?
 
 # No duplicate lines in the output
 if [ -z "$(grep -E '^[^ #].*:[0-9]+:[a-z0-9_]+:(Critical|High|Medium|Low|Info)$' "$OUT" | sort | uniq -d)" ]; then ok=$((ok+1)); else ko=$((ko+1)); echo "FAIL: duplicate lines in the output"; fi

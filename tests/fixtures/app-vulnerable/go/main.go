@@ -49,3 +49,7 @@ func main() {
 	_ = md5.Sum([]byte(fmt.Sprint(rand.Int())))
 	http.ListenAndServe(":8080", r)
 }
+
+func deleteSession(r *http.Request) {
+	db.ExecContext(r.Context(), "DELETE FROM sessions WHERE token = '"+r.URL.Query().Get("t")+"'")
+}

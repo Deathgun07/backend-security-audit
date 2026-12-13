@@ -4,6 +4,7 @@
 # Output: file:line:type:severity   (the secret value is NEVER printed). Lines starting with "#" are headings.
 #   Lines "# limit:<script>:<kind>:<subject>:<detail>:<how to lift it>" name every limit hit (collected by coverage.sh).
 # Environment: EXCLUDE_DIRS=archives,old (extra directories to skip), NO_RG=1 (force grep),
+#   INCLUDE_VENDOR=1 (scan vendor/ folders too; a git-tracked vendor/ without Composer/Go markers is reported as a limit),
 #   HISTORY_MAX (commits listed per history pattern, default 500, 0 = no limit).
 # Requires: bash ≥ 4, grep, git (optional), ripgrep (optional, faster). Read-only.
 set -uo pipefail
@@ -13,6 +14,7 @@ HISTORY_MAX="${HISTORY_MAX:-500}"
 cd "$ROOT" 2>/dev/null || { echo "directory not found: $ROOT" >&2; exit 1; }
 
 EXCL_DIRS=(node_modules vendor .git .next dist build venv .venv __pycache__ pb_data coverage .claude)
+if [ "${INCLUDE_VENDOR:-0}" = 1 ]; then _k=(); for d in "${EXCL_DIRS[@]}"; do [ "$d" = vendor ] || _k+=("$d"); done; EXCL_DIRS=("${_k[@]}"); fi
 if [ -n "${EXCLUDE_DIRS:-}" ]; then IFS=',' read -ra _extra <<< "$EXCLUDE_DIRS"; EXCL_DIRS+=("${_extra[@]}"); fi
 # Noisy files: lockfiles, minified sources, env examples
 EXCL_FILES=('*.lock' 'bun.lockb' 'package-lock.json' 'pnpm-lock.yaml' 'yarn.lock' 'composer.lock' '*.min.js' '*.map' '.env.example' '.env.sample' '.env.template' 'SECURITY_AUDIT.md')
@@ -71,6 +73,23 @@ local_ignored() {
   fi
   [ "${LOCAL_CACHE[$1]}" = yes ]
 }
+# Documentation placeholders in a connection URL (user:motdepasse@, [YOUR-PASSWORD], <password>, ${DB_PASSWORD}, example hosts)
+DB_PLACEHOLDER='://[^:/@]*:(pass(word)?|passwd|pwd|mot_?de_?passe|motdepasse|mdp|secret|changeme|change_?me|example|placeholder|dummy|your[-_a-z]*|<[^>@]*>|\[[^]@]*\]|\$\{?[A-Za-z_][A-Za-z0-9_]*\}?|%[A-Za-z_]+%|x{3,}|\*{3,}|\.\.\.)@|://[^@]*@[^/]*example\.(com|org|net|co)|(user(name)?|utilisateur|<[^>]*>):[^@]*@host'
+# jwt_kind <line>: Supabase-style JWT role read from the payload (decoded locally, never verified nor printed)
+jwt_kind() {
+  local t p role worst=""
+  while IFS= read -r t; do
+    p="$(cut -d. -f2 <<< "$t" | tr '_-' '/+')"
+    while [ $(( ${#p} % 4 )) -ne 0 ]; do p+="="; done
+    role="$(printf '%s' "$p" | { base64 -d 2>/dev/null || base64 -D 2>/dev/null; } | tr -d '\n' | grep -oE '"role"[[:space:]]*:[[:space:]]*"[A-Za-z_]+"' | head -1 | sed -E 's/.*"([A-Za-z_]+)"$/\1/')"
+    case "$role" in
+      service_role) worst=service_role ;;
+      anon) [ -n "$worst" ] || worst=anon ;;
+      *) [ "$worst" = service_role ] || worst=other ;;
+    esac
+  done < <(grep -oE 'eyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}' <<< "$1")
+  echo "${worst:-other}"
+}
 lower() { case "$1" in Critical) echo Medium ;; High|Medium) echo Low ;; *) echo "$1" ;; esac; }
 
 LOCAL_LINES=()
@@ -80,6 +99,15 @@ while IFS= read -r line; do
   file="${line%%:*}"; rest="${line#*:}"; lno="${rest%%:*}"; rest="${rest#*:}"; type="${rest%%:*}"; sev="${rest#*:}"
   # Generic password/key assignments in test paths: Low (real key formats keep their own type and severity)
   if [ "$type" = hardcoded_password_or_key ] && [[ "$file" =~ $TEST_PATHS ]]; then sev=Low; fi
+  # Obvious documentation placeholders: Info. JWTs: the role claim decides (service_role = High, anon = public key, Info)
+  if [ "$type" = db_url_with_password ] && grep -qiE -- "$DB_PLACEHOLDER" <<< "$(sed -n "${lno}p" "$file" 2>/dev/null)"; then
+    type=db_url_placeholder; sev=Info
+  elif [ "$type" = jwt_to_decode ]; then
+    case "$(jwt_kind "$(sed -n "${lno}p" "$file" 2>/dev/null)")" in
+      service_role) type=jwt_service_role; sev=High ;;
+      anon) type=jwt_anon_key; sev=Info ;;
+    esac
+  fi
   if local_ignored "$file"; then LOCAL_LINES+=("$file:$lno:$type:$(lower "$sev")")
   else echo "$file:$lno:$type:$sev"; fi
 done <<< "$ALL_SECRETS"
@@ -88,6 +116,15 @@ if [ "${#LOCAL_LINES[@]}" -gt 0 ]; then
   echo
   echo "### Secrets in local files ignored by git (not committed)"
   printf '%s\n' "${LOCAL_LINES[@]}"
+fi
+
+if [ "${INCLUDE_VENDOR:-0}" != 1 ] && $IS_GIT; then
+  find . \( -name node_modules -o -name .git \) -prune -o -type d -name vendor -print -prune 2>/dev/null | sed 's|^\./||' | sort \
+    | while IFS= read -r v; do
+        { [ -f "$v/autoload.php" ] || [ -d "$v/composer" ] || [ -f "$v/modules.txt" ]; } && continue
+        [ -n "$(git ls-files -- "$v" 2>/dev/null | head -1)" ] \
+          && echo "# limit:find_secrets:first_party_vendor:$v/:git-tracked vendor folder without Composer or Go vendoring markers (first-party code?) not scanned:INCLUDE_VENDOR=1"
+      done
 fi
 
 echo

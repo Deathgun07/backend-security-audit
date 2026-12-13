@@ -8,8 +8,10 @@ ROOT="${1:-.}"
 ROOT="$(cd "$ROOT" 2>/dev/null && pwd)" || { echo '{"error":"directory not found"}'; exit 1; }
 
 # Directories ignored everywhere (dependencies, builds, data)
-PRUNE=( -name node_modules -o -name vendor -o -name .git -o -name .next -o -name dist -o -name build
+PRUNE=( -name node_modules -o -name .git -o -name .next -o -name dist -o -name build
         -o -name venv -o -name .venv -o -name __pycache__ -o -name pb_data -o -name coverage -o -name .claude )
+# vendor/ is third-party code unless INCLUDE_VENDOR=1 (see grep_patterns.sh: first_party_vendor)
+[ "${INCLUDE_VENDOR:-0}" = 1 ] || PRUNE+=( -o -name vendor )
 # Extra directories to skip (e.g. EXCLUDE_DIRS=archives,old,backup)
 if [ -n "${EXCLUDE_DIRS:-}" ]; then IFS=',' read -ra _extra <<< "$EXCLUDE_DIRS"; for _d in "${_extra[@]}"; do PRUNE+=( -o -name "$_d" ); done; fi
 
@@ -39,6 +41,14 @@ SUPA_DIR="$(find_files -path '*supabase/config.toml' | head -1)"
 if [ -n "$SUPA_DIR" ] || any_contains '"@supabase/' "${PKG[@]}" || any_contains '^supabase([=<>~ \[]|$)' "${PYREQ[@]}" \
    || any_contains '"supabase/' "${COMP[@]}"; then
   add supabase "${SUPA_DIR:-supabase dependency}"
+fi
+# --- PostgREST (self-hosted): same exposure model as Supabase (grants, RLS, /rpc/), so the supabase checklist applies
+mapfile -t PGRST_FILES < <(find_files -name 'docker-compose*.yml' -o -name 'docker-compose*.yaml' -o -name 'compose.yml' -o -name 'compose.yaml' \
+  -o -name '.env*' -o -name 'Dockerfile*' -o -name '*.conf')
+POSTGREST=false
+if any_contains 'postgrest/postgrest|PGRST_DB_(URI|ANON_ROLE|SCHEMAS?)|^[[:space:]]*db-anon-role[[:space:]]*=' "${PGRST_FILES[@]}"; then
+  POSTGREST=true
+  if [[ " ${STACKS[*]} " != *" supabase "* ]]; then add supabase "PostgREST (postgrest image / PGRST_* / db-anon-role): supabase checklist"; fi
 fi
 
 # --- PocketBase
@@ -126,6 +136,7 @@ GIT_ROOT="$($GIT && git -C "$ROOT" rev-parse --show-toplevel)"
 declare -a INFRA=()
 mapfile -t COMPOSE_ALL < <(find_files -name 'docker-compose*.yml' -o -name 'docker-compose*.yaml' -o -name 'compose.yml' -o -name 'compose.yaml')
 any_contains 'dokploy-network|dokploy' "${COMPOSE_ALL[@]}" && INFRA+=(dokploy)
+$POSTGREST && INFRA+=(postgrest)
 { any_contains 'traefik\.|image:\s*["'"'"']?traefik' "${COMPOSE_ALL[@]}" || [ -n "$(find_files -name 'traefik.yml' -o -name 'traefik.toml' | head -1)" ]; } && INFRA+=(traefik)
 if any_contains 'cloudflared|cloudflare' "${COMPOSE_ALL[@]}" || [ -n "$(find_files -name 'wrangler.toml' -o -name 'wrangler.json' -o -name 'wrangler.jsonc' | head -1)" ] \
    || grep -rqliE --include='*.ts' --include='*.js' --include='*.php' --include='*.py' --include='*.go' --exclude-dir={node_modules,vendor,.git,.next} 'cf-connecting-ip' "$ROOT" 2>/dev/null; then
