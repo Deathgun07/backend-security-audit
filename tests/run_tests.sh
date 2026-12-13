@@ -9,7 +9,7 @@ WORK="$(mktemp -d)"; trap 'rm -rf "$WORK"' EXIT
 
 # Copy the fixture into a throwaway git repo + fake secrets built by concatenation
 # (no string resembling a real key is stored in this repository).
-cp -r "$REPO/tests/fixtures/app-vulnerable/." "$WORK/"
+cp -R "$REPO/tests/fixtures/app-vulnerable/." "$WORK/"
 {
   echo "NEXT_PUBLIC_SUPABASE_URL=http://127.0.0.1:54321"
   echo "NEXT_PUBLIC_SUPABASE_SERVICE_ROLE_KEY=faux"
@@ -128,7 +128,7 @@ EXPECTED=(
   '^php/delete_user\.php:3:php_write_endpoint_without_auth:High'
   '^php/api_profile\.php:2:cors_wildcard_origin:Medium'
   '^php/login\.php:1:endpoint_auth_rate_limit:Info'
-  '^# truncated: session_start \(Info\) 40 of [0-9]+ shown, rerun with MAX_PER_PATTERN=0'
+  '^# limit:grep_patterns:truncated:session_start:40 of [0-9]+ Info leads shown:MAX_PER_PATTERN=0$'
   '^Dockerfile:3:docker_context_without_dockerignore:Medium'
   '^docker-app/Dockerfile:3:dockerignore_missing_env:Medium'
   '^\.env:0:env_file_in_docker_context:Info'
@@ -149,6 +149,8 @@ EXPECTED=(
   '^flask/limits\.py:5:xff_first_entry:Medium'
   '^Dockerfile:1:container_runs_as_root:Low'
   '^docker-app/Dockerfile:1:container_runs_as_root:Low'
+  # v2.5.0: detect_stack.sh reports its limits (none on the fixture)
+  '"limits": \[\]'
   # FastAPI
   '^fastapi/main\.py:[0-9]+:jwt_unverified:Critical'
   '^fastapi/main\.py:[0-9]+:cors_wildcard_credentials:High'
@@ -171,7 +173,7 @@ n="$(grep -c '^php/report_queries\.php:[0-9]*:sql_string_interpolated:High$' "$O
 if [ "$n" -eq 45 ]; then ok=$((ok+1)); else ko=$((ko+1)); echo "FAIL: expected 45 High lines in report_queries.php, got $n"; fi
 # MAX_PER_PATTERN=0 means no limit
 ALL="$(MAX_PER_PATTERN=0 bash "$SCRIPTS/grep_patterns.sh" "$WORK" php-mysql 2>&1)"
-if ! grep -q '^# truncated' <<< "$ALL" && [ "$(grep -c ':session_start:Info$' <<< "$ALL")" -gt 40 ]; then ok=$((ok+1)); else ko=$((ko+1)); echo "FAIL: MAX_PER_PATTERN=0 still truncates"; fi
+if ! grep -q '^# limit:grep_patterns:truncated' <<< "$ALL" && [ "$(grep -c ':session_start:Info$' <<< "$ALL")" -gt 40 ]; then ok=$((ok+1)); else ko=$((ko+1)); echo "FAIL: MAX_PER_PATTERN=0 still truncates"; fi
 # The local ignored secret must not be listed with the committed ones
 if grep -q '^local/\.env\.local:1:github_token:Critical' "$OUT"; then ko=$((ko+1)); echo "FAIL: ignored local secret still Critical"; else ok=$((ok+1)); fi
 
@@ -181,8 +183,8 @@ if grep -qE '^(app/login/page\.tsx|phpmyadmin/[^:]*):[0-9]+:endpoint_auth_rate_l
 # Stack detection edge cases
 D="$WORK/.detect"; mkdir -p "$D/htdocs/site" "$D/nextapp/lib/supabase"
 echo '<?php echo 1;' > "$D/htdocs/site/index.php"; echo '{"dependencies":{"next":"15.2.4"}}' > "$D/nextapp/package.json"
-if bash "$SCRIPTS/detect_stack.sh" "$D/htdocs/site" | grep -q '"web_root": true'; then ok=$((ok+1)); else ko=$((ko+1)); echo "FAIL: web_root not detected"; fi
-if bash "$SCRIPTS/detect_stack.sh" "$D/nextapp" | grep -q 'supabase'; then ko=$((ko+1)); echo "FAIL: empty lib/supabase/ detected as Supabase"; else ok=$((ok+1)); fi
+if grep -q '"web_root": true' <<< "$(bash "$SCRIPTS/detect_stack.sh" "$D/htdocs/site")"; then ok=$((ok+1)); else ko=$((ko+1)); echo "FAIL: web_root not detected"; fi
+if grep -q 'supabase' <<< "$(bash "$SCRIPTS/detect_stack.sh" "$D/nextapp")"; then ko=$((ko+1)); echo "FAIL: empty lib/supabase/ detected as Supabase"; else ok=$((ok+1)); fi
 # A bundled phpMyAdmin config is not a PHP application; Dokploy/Traefik are reported as infra; success = exit 0
 mkdir -p "$D/pma/phpmyadmin"; echo '<?php $cfg = [];' > "$D/pma/phpmyadmin/config.inc.php"
 printf 'services:\n  web:\n    labels: ["traefik.enable=true"]\n    networks: [dokploy-network]\n' > "$D/pma/docker-compose.yml"
@@ -190,6 +192,46 @@ DS="$(bash "$SCRIPTS/detect_stack.sh" "$D/pma")"; rc=$?
 if ! grep -q 'php-mysql' <<< "$DS"; then ok=$((ok+1)); else ko=$((ko+1)); echo "FAIL: phpMyAdmin config detected as a PHP app"; fi
 if grep -q '"infra": \["dokploy", "traefik"\]' <<< "$DS"; then ok=$((ok+1)); else ko=$((ko+1)); echo "FAIL: dokploy/traefik not reported as infra"; fi
 if [ "$rc" -eq 0 ]; then ok=$((ok+1)); else ko=$((ko+1)); echo "FAIL: detect_stack.sh exit code $rc"; fi
+
+# ── Coverage (v2.5.0): candidate files, exclusions, routes, limits hit. Extra files are added after $OUT was produced.
+COV="$(bash "$SCRIPTS/coverage.sh" "$WORK" 2>&1)"
+for e in '^files:js-ts:[0-9]+$' '^files:php:[0-9]+$' '^files:python:[0-9]+$' '^files:go:2$' '^files:sql:2$' '^files:candidates:[0-9]+$' \
+         '^routes:express:4$' '^routes:nextjs-route:2$' '^routes:nextjs-action:1$' '^routes:flask-fastapi:4$' '^routes:django:3$' \
+         '^routes:laravel:3$' '^routes:go:4$' '^routes:pocketbase:1$' '^routes:firebase-function:2$' '^routes:php:4$' '^routes:total:28$' \
+         '^route:express:express/server\.js:23$' '^route:go:go/main\.go:29$' '^route:django:django/shop/urls\.py:10$' \
+         '^limit:grep_patterns:truncated:session_start:40 of [0-9]+ Info leads shown:MAX_PER_PATTERN=0$' '^summary:candidates=[0-9]+ .* routes=28 limits=1$'; do
+  if grep -qE -- "$e" <<< "$COV"; then ok=$((ok+1)); else ko=$((ko+1)); echo "FAIL (coverage): $e"; fi
+done
+# include(...) in urls.py is a mount point, not a route
+if grep -q '^route:django:django/shop/urls\.py:12$' <<< "$COV"; then ko=$((ko+1)); echo "FAIL (coverage): include() counted as a route"; else ok=$((ok+1)); fi
+# Excluded directory, binary, too large, unreadable, depth limit, lower MAX_PER_PATTERN, saved outputs, history cap
+mkdir -p "$WORK/node_modules/pkg" "$WORK/deep/a/b/c" "$WORK/locked"
+echo 'module.exports = 1;' > "$WORK/node_modules/pkg/index.js"; echo '{}' > "$WORK/node_modules/pkg/package.json"
+printf 'GIF89a\000\001\002\000' > "$WORK/logo.gif"
+{ for i in $(seq 1 400); do echo "// generated bundle line $i ........................................................"; done; } > "$WORK/bundle.js"
+echo '{"require":{"laravel/framework":"^11"}}' > "$WORK/deep/a/b/c/composer.json"
+echo '<?php echo $_GET["x"];' > "$WORK/locked/secret.php"; chmod 000 "$WORK/locked/secret.php"
+COV2="$(MAX_FILE_KB=20 MAX_PER_PATTERN=5 bash "$SCRIPTS/coverage.sh" "$WORK" php-mysql,node-express 2>&1)"
+chmod 644 "$WORK/locked/secret.php"
+CHECKS=('^excluded:dir:2:node_modules \(1 folder\)$' '^excluded:binary:1:' '^excluded:too_large:1:' '^excluded_file:too_large:bundle\.js$'
+        '^excluded:depth:1:' '^excluded_file:depth:deep/a/b/c/composer\.json$' '^limit:detect_stack:depth:manifests:1 manifests' \
+        '^limit:grep_patterns:truncated:[a-z_]+:5 of [0-9]+ (Medium|Low|Info) leads shown:MAX_PER_PATTERN=0$' '^routes:express:4$')
+[ "$(id -u)" -ne 0 ] && CHECKS+=('^excluded:unreadable:1:' '^excluded_file:unreadable:locked/secret\.php$')
+for e in "${CHECKS[@]}"; do
+  if grep -qE -- "$e" <<< "$COV2"; then ok=$((ok+1)); else ko=$((ko+1)); echo "FAIL (coverage): $e"; fi
+done
+if grep -q 'routes:go:' <<< "$COV2"; then ko=$((ko+1)); echo "FAIL (coverage): routes counted for a stack not requested"; else ok=$((ok+1)); fi
+if grep -q '^files:.*node_modules\|^route:[a-z-]*:node_modules/' <<< "$COV2"; then ko=$((ko+1)); echo "FAIL (coverage): node_modules counted"; else ok=$((ok+1)); fi
+# Saved outputs: limits read from them, scripts not run again
+echo '# limit:grep_patterns:truncated:demo_label:1 of 9 Info leads shown:MAX_PER_PATTERN=0' > "$WORK/.saved"
+COV3="$(bash "$SCRIPTS/coverage.sh" "$WORK" "" "$WORK/.saved" 2>&1)"
+if grep -q '^limit:grep_patterns:truncated:demo_label:' <<< "$COV3" && ! grep -q ':session_start:' <<< "$COV3"; then ok=$((ok+1)); else ko=$((ko+1)); echo "FAIL (coverage): saved outputs not used"; fi
+# find_secrets.sh: history cap and missing git are reported
+HIST="$(HISTORY_MAX=1 bash "$SCRIPTS/find_secrets.sh" "$WORK")"
+if grep -qE '^# limit:find_secrets:git_history:stripe_live:1 commits listed' <<< "$HIST"; then ok=$((ok+1)); else ko=$((ko+1)); echo "FAIL: history cap not reported"; fi
+NOGIT="$(mktemp -d)"; echo 'x' > "$NOGIT/a.js"
+if grep -q '^# limit:find_secrets:no_git:' <<< "$(bash "$SCRIPTS/find_secrets.sh" "$NOGIT")"; then ok=$((ok+1)); else ko=$((ko+1)); echo "FAIL: missing git not reported"; fi
+rm -rf "$NOGIT"
 
 # No duplicate lines in the output
 if [ -z "$(grep -E '^[^ #].*:[0-9]+:[a-z0-9_]+:(Critical|High|Medium|Low|Info)$' "$OUT" | sort | uniq -d)" ]; then ok=$((ok+1)); else ko=$((ko+1)); echo "FAIL: duplicate lines in the output"; fi

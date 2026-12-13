@@ -2,11 +2,14 @@
 # find_secrets.sh — looks for hardcoded secrets, .env files tracked by git and traces in git history.
 # Usage: find_secrets.sh [project_dir]
 # Output: file:line:type:severity   (the secret value is NEVER printed). Lines starting with "#" are headings.
-# Environment: EXCLUDE_DIRS=archives,old (extra directories to skip), NO_RG=1 (force grep).
+#   Lines "# limit:<script>:<kind>:<subject>:<detail>:<how to lift it>" name every limit hit (collected by coverage.sh).
+# Environment: EXCLUDE_DIRS=archives,old (extra directories to skip), NO_RG=1 (force grep),
+#   HISTORY_MAX (commits listed per history pattern, default 500, 0 = no limit).
 # Requires: bash ≥ 4, grep, git (optional), ripgrep (optional, faster). Read-only.
 set -uo pipefail
 
 ROOT="${1:-.}"
+HISTORY_MAX="${HISTORY_MAX:-500}"
 cd "$ROOT" 2>/dev/null || { echo "directory not found: $ROOT" >&2; exit 1; }
 
 EXCL_DIRS=(node_modules vendor .git .next dist build venv .venv __pycache__ pb_data coverage .claude)
@@ -98,19 +101,29 @@ if git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
   for f in $(find . -maxdepth 3 -name '.env*' -not -path '*/node_modules/*' -type f 2>/dev/null | grep -vE '\.(example|sample|template|dist)$'); do
     git check-ignore -q "$f" || echo "${f#./}:0:env_not_gitignored:High"
   done
+  deep_env="$(find . \( -name node_modules -o -name vendor -o -name .git \) -prune -o -type f -name '.env*' -print 2>/dev/null | awk -F/ 'NF > 4' | grep -cvE '\.(example|sample|template|dist)$')"
+  [ "$deep_env" -gt 0 ] && echo "# limit:find_secrets:depth:.env not ignored:$deep_env .env files deeper than 3 levels not checked against .gitignore:rerun find_secrets.sh on their folder"
 
   echo
   echo "### Git history (commits that added/removed a secret)"
   # .env files added at some point in history (even if deleted since)
   git log --all --diff-filter=A --name-only --pretty=format:'%h' -- . 2>/dev/null \
     | awk '/^[0-9a-f]{7,}$/{c=$0;next} /(^|\/)\.env(\.[A-Za-z0-9_-]+)?$/ && !/\.(example|sample|template|dist)$/ {print $0":commit "c":env_in_git_history:Critical"}'
-  # High-confidence patterns in diffs (limited to 500 commits)
-  for pat in '(sk|rk)_live_[0-9a-zA-Z]{16,}' 'AKIA[0-9A-Z]{16}' 'PRIVATE KEY-----' 'sb_secret_[A-Za-z0-9_-]{20,}' 'eyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.' 'gh[pousr]_[A-Za-z0-9]{36,}'; do
-    git log --all -E -G"$pat" --max-count=500 --pretty=format:'%h' -- . 2>/dev/null \
-      | while read -r c; do [ -n "$c" ] && echo "commit $c:0:history_pattern[$pat]:High"; done
+  # High-confidence patterns in diffs (HISTORY_MAX commits listed per pattern, the cap is reported)
+  maxc=(); [ "$HISTORY_MAX" -gt 0 ] 2>/dev/null && maxc=(--max-count="$HISTORY_MAX")
+  for np in 'stripe_live|(sk|rk)_live_[0-9a-zA-Z]{16,}' 'aws_access_key|AKIA[0-9A-Z]{16}' 'private_key|PRIVATE KEY-----' \
+            'supabase_secret|sb_secret_[A-Za-z0-9_-]{20,}' 'jwt|eyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.' 'github_token|gh[pousr]_[A-Za-z0-9]{36,}'; do
+    name="${np%%|*}"; pat="${np#*|}"
+    hits="$(git log --all -E -G"$pat" ${maxc[@]+"${maxc[@]}"} --pretty=format:'%h' -- . 2>/dev/null)"
+    [ -n "$hits" ] || continue
+    while read -r c; do [ -n "$c" ] && echo "commit $c:0:history_pattern[$pat]:High"; done <<< "$hits"
+    if [ "$HISTORY_MAX" -gt 0 ] 2>/dev/null && [ "$(grep -c . <<< "$hits")" -ge "$HISTORY_MAX" ]; then
+      echo "# limit:find_secrets:git_history:$name:$HISTORY_MAX commits listed (cap reached), older matches not shown:HISTORY_MAX=0"
+    fi
   done
 else
   echo "(not a git repository: step skipped)"
+  echo "# limit:find_secrets:no_git:history:not a git repository, tracked .env files and git history not checked:run on a git clone of the project"
 fi
 
 echo

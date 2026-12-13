@@ -122,7 +122,7 @@ for id in $(echo "$TARGETS" | tr ' ' '\n' | awk 'NF && !s[$0]++'); do
   if $DRY; then echo "[dry-run] $label → $(disp "$main")"; continue; fi
   rm -rf "$data"; [ -n "$file" ] && rm -f "$main"
   mkdir -p "$(dirname "$data")"
-  cp -r "$SRC" "$data"
+  cp -R "$SRC" "$data"
   chmod +x "$data"/scripts/*.sh
   if [ -n "$file" ]; then
     rel="$root/$dir/$NAME"

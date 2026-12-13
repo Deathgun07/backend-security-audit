@@ -13,7 +13,8 @@ PRUNE=( -name node_modules -o -name vendor -o -name .git -o -name .next -o -name
 # Extra directories to skip (e.g. EXCLUDE_DIRS=archives,old,backup)
 if [ -n "${EXCLUDE_DIRS:-}" ]; then IFS=',' read -ra _extra <<< "$EXCLUDE_DIRS"; for _d in "${_extra[@]}"; do PRUNE+=( -o -name "$_d" ); done; fi
 
-# Finds files by name (depth 4), returns relative paths
+# Finds files by name (depth 4), returns relative paths. Deeper manifests are reported in "limits", never dropped silently.
+MAX_DEPTH=4
 find_files() { find "$ROOT" -maxdepth 4 \( "${PRUNE[@]}" \) -prune -o -type f \( "$@" \) -print 2>/dev/null | sed "s|^$ROOT/||"; }
 find_dirs()  { find "$ROOT" -maxdepth 3 \( "${PRUNE[@]}" \) -prune -o -type d \( "$@" \) -print 2>/dev/null | sed "s|^$ROOT/||"; }
 # True if one of the files contains the pattern
@@ -96,6 +97,7 @@ fi
 mapfile -t COMPOSE < <(find_files -name 'docker-compose*.yml' -o -name 'docker-compose*.yaml' -o -name 'compose.yml' -o -name 'compose.yaml')
 mapfile -t CNF < <(find_files -name '*.cnf')
 mapfile -t SQLF < <(find_files -name '*.sql' | head -50)
+SQL_TOTAL="$(find_files -name '*.sql' | wc -l | tr -d ' ')"
 mapfile -t ENVS < <(find_files -name '.env*')
 if any_contains 'image:\s*["'"'"']?(mysql|mariadb|bitnami/mysql|bitnami/mariadb)' "${COMPOSE[@]}" \
    || [ "${#CNF[@]}" -gt 0 ] \
@@ -130,6 +132,23 @@ if any_contains 'cloudflared|cloudflare' "${COMPOSE_ALL[@]}" || [ -n "$(find_fil
   INFRA+=(cloudflare)
 fi
 
+# Limits hit, in the format shared by all scripts: <script>:<kind>:<subject>:<detail>:<how to lift it>
+# (find_secrets.sh / grep_patterns.sh print the same fields on "# limit:" lines; coverage.sh collects them all)
+declare -a LIMITS=()
+MANIFESTS=( -name package.json -o -name composer.json -o -name requirements.txt -o -name pyproject.toml -o -name Pipfile
+            -o -name setup.py -o -name go.mod -o -name manage.py -o -name artisan -o -name firebase.json -o -name '*.rules'
+            -o -name 'next.config.*' -o -name 'docker-compose*.y*ml' -o -name 'compose.y*ml' -o -name config.toml )
+# (no -mindepth: it would disable the pruning of node_modules & co. at shallow levels; depth = number of "/" + 1)
+mapfile -t DEEP < <(find "$ROOT" \( "${PRUNE[@]}" \) -prune -o -type f \( "${MANIFESTS[@]}" \) -print 2>/dev/null | sed "s|^$ROOT/||" \
+  | awk -F/ -v d="$MAX_DEPTH" 'NF > d' | sort)
+mapfile -t DEEPD < <(find "$ROOT" \( "${PRUNE[@]}" \) -prune -o -type d \( -name pb_migrations -o -name pb_hooks -o -path '*supabase/migrations' \) -print 2>/dev/null \
+  | sed "s|^$ROOT/||" | awk -F/ 'NF > 3' | sort)
+if [ "${#DEEP[@]}" -gt 0 ] || [ "${#DEEPD[@]}" -gt 0 ]; then
+  first="$(printf '%s' "${DEEP[0]:-${DEEPD[0]:-}}" | tr ':"\\' '___')"
+  LIMITS+=("detect_stack:depth:manifests:$(( ${#DEEP[@]} + ${#DEEPD[@]} )) manifests or stack folders beyond the detection depth (files $MAX_DEPTH, folders 3) ignored for stack detection (first $first):rerun detect_stack.sh on that subfolder or add its stack to the stack list")
+fi
+[ "$SQL_TOTAL" -gt 50 ] && LIMITS+=("detect_stack:sql_cap:*.sql:only 50 of $SQL_TOTAL SQL files read for MySQL detection:add mysql to the stack list if the schema is MySQL")
+
 # Web root: the project is served as is by a web server, so files written here (report, .claude/) may be downloadable
 WEB_ROOT=false
 case "$ROOT/" in */htdocs/*|*/www/*|*/public_html/*|*/html/*) WEB_ROOT=true ;; esac
@@ -145,7 +164,8 @@ cat <<EOF
   "infra": $(json_list "${INFRA[@]}"),
   "evidence": { $(join_by_comma "${INDICES[@]}") },
   "lockfiles": $(json_list "${LOCKS[@]}"),
-  "available_tools": [ $(join_by_comma "${tools[@]}") ]
+  "available_tools": [ $(join_by_comma "${tools[@]}") ],
+  "limits": $(json_list "${LIMITS[@]}")
 }
 EOF
 exit 0

@@ -4,7 +4,9 @@
 #   stacks: comma-separated list (nextjs,supabase,firebase,pocketbase,mysql,php-mysql,laravel,
 #            flask,fastapi,django,go,node-express). Default: all.
 # Output: file:line:pattern:severity   — these are LEADS, every line must be re-read.
-#   Lines starting with "#" are information, e.g. "# truncated: <label> (<sev>) 40 of 120 shown".
+#   Lines starting with "#" are information. Every limit hit is named on a stable line
+#   "# limit:<script>:<kind>:<subject>:<detail>:<how to lift it>", e.g.
+#   "# limit:grep_patterns:truncated:session_start:40 of 120 Info leads shown:MAX_PER_PATTERN=0" (collected by coverage.sh).
 # Environment:
 #   MAX_PER_PATTERN  max lines per Medium/Low/Info pattern (default 40, 0 = no limit).
 #                    Critical and High lines are never truncated.
@@ -59,7 +61,7 @@ chk() {
          }
          END {
            if (max > 0 && c > max)
-             printf "# truncated: %s (%s) %d of %d shown, rerun with MAX_PER_PATTERN=0 to see all\n", label, sev, max, c
+             printf "# limit:grep_patterns:truncated:%s:%d of %d %s leads shown:MAX_PER_PATTERN=0\n", label, max, c, sev
          }'
 }
 
