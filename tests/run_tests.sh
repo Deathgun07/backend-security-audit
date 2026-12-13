@@ -166,6 +166,7 @@ EXPECTED=(
   '^docs/SETUP\.md:6:db_url_placeholder:Info'
   '^docs/SETUP\.md:7:db_url_placeholder:Info'
   '^deploy\.env:1:db_url_with_password:High'
+  '^docker-app/compose\.yml:4:db_url_weak_password:Medium'
   '^lib/keys\.ts:1:jwt_service_role:High'
   '^lib/keys\.ts:2:jwt_anon_key:Info'
   '^# exposed schemas \(PostgREST / Supabase Data API\): public \(source: default\)'

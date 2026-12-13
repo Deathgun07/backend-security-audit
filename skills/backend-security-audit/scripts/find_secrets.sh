@@ -73,8 +73,11 @@ local_ignored() {
   fi
   [ "${LOCAL_CACHE[$1]}" = yes ]
 }
-# Documentation placeholders in a connection URL (user:motdepasse@, [YOUR-PASSWORD], <password>, ${DB_PASSWORD}, example hosts)
-DB_PLACEHOLDER='://[^:/@]*:(pass(word)?|passwd|pwd|mot_?de_?passe|motdepasse|mdp|secret|changeme|change_?me|example|placeholder|dummy|your[-_a-z]*|<[^>@]*>|\[[^]@]*\]|\$\{?[A-Za-z_][A-Za-z0-9_]*\}?|%[A-Za-z_]+%|x{3,}|\*{3,}|\.\.\.)@|://[^@]*@[^/]*example\.(com|org|net|co)|(user(name)?|utilisateur|<[^>]*>):[^@]*@host'
+# Documentation placeholders in a connection URL ([YOUR-PASSWORD], <password>, ${DB_PASSWORD}, xxx, example hosts)
+DB_PLACEHOLDER='://[^:/@]*:(example|placeholder|dummy|your[-_a-z]*|<[^>@]*>|\[[^]@]*\]|\$\{?[A-Za-z_][A-Za-z0-9_]*\}?|%[A-Za-z_]+%|x{3,}|\*{3,}|\.\.\.)@|://[^@]*@[^/]*example\.(com|org|net|co)|(user(name)?|utilisateur|<[^>]*>):[^@]*@host'
+# Weak default passwords (password, motdepasse, changeme, postgres, root...): a placeholder in docs, a real risk elsewhere
+DB_WEAK='://[^:/@]*:(pass(word)?|passwd|pwd|mot_?de_?passe|motdepasse|mdp|secret|changeme|change_?me|admin|root|postgres|mysql|123456|12345678|test)@'
+DOC_PATHS='(^|/)(docs?/|README|CHANGELOG|CONTRIBUTING)|\.(md|mdx|rst|adoc|txt)$'
 # jwt_kind <line>: Supabase-style JWT role read from the payload (decoded locally, never verified nor printed)
 jwt_kind() {
   local t p role worst=""
@@ -100,8 +103,14 @@ while IFS= read -r line; do
   # Generic password/key assignments in test paths: Low (real key formats keep their own type and severity)
   if [ "$type" = hardcoded_password_or_key ] && [[ "$file" =~ $TEST_PATHS ]]; then sev=Low; fi
   # Obvious documentation placeholders: Info. JWTs: the role claim decides (service_role = High, anon = public key, Info)
-  if [ "$type" = db_url_with_password ] && grep -qiE -- "$DB_PLACEHOLDER" <<< "$(sed -n "${lno}p" "$file" 2>/dev/null)"; then
-    type=db_url_placeholder; sev=Info
+  if [ "$type" = db_url_with_password ]; then
+    src_line="$(sed -n "${lno}p" "$file" 2>/dev/null)"
+    if grep -qiE -- "$DB_PLACEHOLDER" <<< "$src_line"; then
+      type=db_url_placeholder; sev=Info
+    elif grep -qiE -- "$DB_WEAK" <<< "$src_line"; then
+      # Same weak word: documentation example (Info) vs a default password left in config or code (Medium, to verify)
+      if [[ "$file" =~ $DOC_PATHS ]]; then type=db_url_placeholder; sev=Info; else type=db_url_weak_password; sev=Medium; fi
+    fi
   elif [ "$type" = jwt_to_decode ]; then
     case "$(jwt_kind "$(sed -n "${lno}p" "$file" 2>/dev/null)")" in
       service_role) type=jwt_service_role; sev=High ;;
