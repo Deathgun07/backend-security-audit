@@ -15,6 +15,7 @@ export HOME="$WORK/home" BSA_LANG=fr
 
 "${CLI[@]}" init --ai claude,cursor,codex,copilot,kiro,amazonq >/dev/null
 check "claude"   "[ -f .claude/skills/backend-security-audit/SKILL.md ] && [ -x .claude/skills/backend-security-audit/scripts/find_secrets.sh ]"
+check "coverage.sh shipped" "[ -x .claude/skills/backend-security-audit/scripts/coverage.sh ] && [ -f .claude/skills/backend-security-audit/checklists/coverage.md ]"
 check "cursor"   "[ -f .cursor/skills/backend-security-audit/checklists/firebase.md ]"
 check "codex"    "[ -f .agents/skills/backend-security-audit/SKILL.md ]"
 check "copilot"  "[ -f .github/prompts/backend-security-audit.prompt.md ] && [ -f .github/prompts/backend-security-audit/scripts/scan_mysql.sql ] && [ ! -f .github/prompts/backend-security-audit/SKILL.md ]"
@@ -38,7 +39,7 @@ echo "CLI: $ok passed, $ko failed"
 ok2=$ok; ko2=$ko
 mkdir -p "$WORK/sh" && cd "$WORK/sh" || exit 1
 bash "$REPO/install.sh" --ai claude,copilot,amazonq >/dev/null
-check "sh claude"  "[ -x .claude/skills/backend-security-audit/scripts/grep_patterns.sh ]"
+check "sh claude"  "[ -x .claude/skills/backend-security-audit/scripts/grep_patterns.sh ] && [ -x .claude/skills/backend-security-audit/scripts/coverage.sh ]"
 check "sh copilot" "[ -f .github/prompts/backend-security-audit.prompt.md ] && head -2 .github/prompts/backend-security-audit.prompt.md | grep -q '^description:' && grep -q 'SKILL_DIR\` = \`.github/prompts/backend-security-audit\`' .github/prompts/backend-security-audit.prompt.md && [ ! -f .github/prompts/backend-security-audit/SKILL.md ]"
 check "sh amazonq" "[ -f .amazonq/rules/backend-security-audit.md ] && ! head -1 .amazonq/rules/backend-security-audit.md | grep -q '^---'"
 check "sh already installed (fr)" "grep -q 'déjà installé' <<< \"\$(BSA_LANG=fr bash '$REPO/install.sh' --ai claude)\""

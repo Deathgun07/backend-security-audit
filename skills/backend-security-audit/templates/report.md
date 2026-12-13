@@ -9,12 +9,13 @@
 | **Detected stacks** | {{STACKS}} |
 | **Scope** | Local repository code{{+ local Postgres / user's Supabase project / MySQL server, if a database scan was run}} |
 | **Out of scope** | {{e.g. infrastructure, unexported dashboard settings, dynamic testing}} |
+| **Coverage** | {{Complete / Partial / Limited}}: {{r}}/{{R}} routes reviewed, {{f}} of {{F}} candidate files read by hand, {{L}} limits hit (see [Coverage](#coverage)) |
 
 > Read-only static analysis: no project file was modified. Fixes are proposed as diffs.
 
 ## Summary
 
-**Score: {{SCORE}}/100.** {{one-sentence verdict}}
+**Score: {{SCORE}}/100** ({{coverage: complete / partial: 41/52 routes reviewed}}). {{one-sentence verdict}}
 
 | Severity | Confirmed | To verify |
 |---|---|---|
@@ -26,6 +27,47 @@
 
 <!-- Score = 100 − (25×Critical + 10×High + 4×Medium + 1×Low) for confirmed findings,
      half the weights for "to verify", Info = 0. Floor 0. -->
+
+## Coverage
+
+<!-- Mandatory. Built from scripts/coverage.sh and your reading ledger (checklists/coverage.md).
+     A file or route that was not read is never "clean": it is listed here as Not verified. -->
+
+**{{Complete / Partial / Limited}}.** {{one sentence: what the findings are drawn from and what is missing}}
+
+### Files
+| Category | Candidate files (scanned by the scripts) | Read by hand |
+|---|---|---|
+| JS / TS | {{n}} | {{n}} |
+| PHP | {{n}} | {{n}} |
+| SQL | {{n}} | {{n}} |
+| Rules / config | {{n}} | {{n}} |
+| **Total** | **{{F}}** | **{{f}}** |
+
+| Excluded | Files | Reason and consequence |
+|---|---|---|
+| `node_modules/` | {{n}} | third-party code: covered by the dependency audit only |
+| Binary | {{n}} | not scanned |
+| Unreadable | {{n}} | `{{path}}`: permission denied, never scanned |
+| Too large (> 1024 KB) | {{n}} | `{{path}}`: scanned by the scripts, not read by hand |
+| Beyond detection depth | {{n}} | `{{path}}`: stack of this sub-project may be missing |
+
+### Routes
+| Kind | Detected | Reviewed |
+|---|---|---|
+| {{express / nextjs-route / php / …}} | {{n}} | {{n}} |
+| **Total** | **{{R}}** | **{{r}}** |
+
+Not reviewed (Not verified):
+| Route | Location | Why not reviewed |
+|---|---|---|
+| `{{POST /api/x}}` | `{{file}}:{{line}}` | {{time box / generated code / out of scope}} |
+
+### Limits hit
+| Limit | Consequence | How to lift it |
+|---|---|---|
+| `grep_patterns` truncated `{{label}}` ({{40 of 120}} {{Info}}) | {{80 leads not shown}} | rerun with `MAX_PER_PATTERN=0` (or `MAX_PER_PATTERN=200`) |
+| {{none}} | | |
 
 ## Changes since the previous audit
 
@@ -93,7 +135,7 @@
 
 ### Commands run
 ```
-{{detect_stack.sh, find_secrets.sh, grep_patterns.sh, dependency audit, scan_rls.sql / scan_mysql.sql}}
+{{detect_stack.sh, find_secrets.sh, grep_patterns.sh, coverage.sh, dependency audit, scan_rls.sql / scan_mysql.sql}}
 ```
 
 ### Discarded leads (false positives)
@@ -103,3 +145,4 @@
 
 ### Not verified
 - {{What could not be checked and why: missing tool, no database access, configuration outside the repository.}}
+- {{Every file and route not read: see Coverage.}}

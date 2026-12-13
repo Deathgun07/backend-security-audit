@@ -9,12 +9,13 @@
 | **Detected stacks** | nextjs, supabase, pocketbase, php-mysql, flask, fastapi, django, go, node-express, laravel, firebase, mysql |
 | **Scope** | Local repository code (39 tracked files) |
 | **Out of scope** | Infrastructure, dashboard settings, production environment variables, dynamic testing, live database scans |
+| **Coverage** | Complete for the repository code: 26/26 routes reviewed (23 detected + 3 Django views found by hand), 38 of 38 candidate files read by hand, 0 limits hit (see [Coverage](#coverage)) |
 
 > Read-only static analysis: no project file was modified. Fixes are proposed as diffs.
 
 ## Summary
 
-**Score: 0/100.** Every stack contains directly exploitable flaws (unauthenticated data access, injection, remote code execution paths, open security rules); the project must not be deployed as is.
+**Score: 0/100** (coverage: complete for the repository code; live databases and consoles not covered). Every stack contains directly exploitable flaws (unauthenticated data access, injection, remote code execution paths, open security rules); the project must not be deployed as is.
 
 | Severity | Confirmed | To verify |
 |---|---|---|
@@ -27,6 +28,43 @@
 Score calculation: 25×20 + 10×19 + 4×3 + 1×1 = 703 for confirmed findings, plus half weights for to-verify findings (12.5×1 + 5×1 = 17.5), far above 100, floor 0.
 
 45 findings in total (grouped by root cause and stack).
+
+## Coverage
+
+**Complete for the repository code.** Every candidate file was read in full and every detected route was reviewed, so the findings below are drawn from the whole repository. They say nothing about the live databases, the Firebase console, the PocketBase admin settings or the deployment (see [Not verified](#not-verified)).
+
+### Files
+| Category | Candidate files (scanned by the scripts) | Read by hand |
+|---|---|---|
+| JS / TS | 9 | 9 |
+| PHP | 7 | 7 |
+| Python | 5 | 5 |
+| Go | 1 | 1 |
+| SQL | 2 | 2 |
+| Rules / config (Firebase rules, `.env`, Docker Compose, manifests) | 14 | 14 |
+| **Total** | **38** | **38** |
+
+Not a candidate: `README.md` (documentation). Nothing excluded: no `node_modules/` or `vendor/` folder, no binary, unreadable, too large or too deep file (`coverage.sh` summary: `excluded_dir_files=0 binary=0 unreadable=0 too_large=0 depth=0`).
+
+### Routes
+| Kind | Detected | Reviewed |
+|---|---|---|
+| Express (`express/server.js:13,19,23,28`) | 4 | 4 |
+| Next.js route handlers (`app/api/invoices/[id]/route.ts:5`, `app/api/preview/route.ts:1`) | 2 | 2 |
+| Next.js Server Actions (`app/actions.ts:6`) | 1 | 1 |
+| Flask / FastAPI decorators (`flask/app.py:9,13,19`, `fastapi/main.py:13`) | 4 | 4 |
+| Laravel (`laravel/routes/web.php:5-7`) | 3 | 3 |
+| Go / Gin (`go/main.go:29,38,42,45`) | 4 | 4 |
+| PocketBase hook (`pb_hooks/main.pb.js:2`) | 1 | 1 |
+| Firebase Cloud Functions (`firebase/functions/index.js:5,9`) | 2 | 2 |
+| Plain PHP scripts reading the request (`php/login.php`, `php/upload.php`) | 2 | 2 |
+| Django views found by hand (`django/shop/views.py`: `UserViewSet`, `invoice`, `search`), no `urls.py` in the repository | 3 | 3 |
+| **Total** | **26** | **26** |
+
+Not reviewed: none. The three Django views were reviewed as if they were routed; how they are actually exposed depends on a URL configuration that is not in the repository (see Not verified).
+
+### Limits hit
+None: no pattern truncated (`MAX_PER_PATTERN=40`), git history under the `HISTORY_MAX=500` cap, every manifest within the stack detection depth, 2 SQL files (cap 50).
 
 ## Summary table
 
@@ -1963,6 +2001,8 @@ bash skills/backend-security-audit/scripts/detect_stack.sh <TARGET>
 git -C <TARGET> rev-parse --short HEAD                 -> 4390f6b
 bash skills/backend-security-audit/scripts/find_secrets.sh  <TARGET>
 bash skills/backend-security-audit/scripts/grep_patterns.sh <TARGET> "nextjs,supabase,pocketbase,php-mysql,flask,fastapi,django,go,node-express,laravel,firebase,mysql"
+bash skills/backend-security-audit/scripts/coverage.sh <TARGET> "nextjs,supabase,pocketbase,php-mysql,flask,fastapi,django,go,node-express,laravel,firebase,mysql"
+    -> summary:candidates=38 excluded_dir_files=0 binary=0 unreadable=0 too_large=0 depth=0 other_lang=0 routes=23 limits=0
 git ls-files                                           (inventory of sensitive files, then every file read in full)
 git show 4390f6b --stat ; git show 4390f6b -- .env     (confirm the key in history)
 npm audit --omit=dev   (root)                          -> npm error ENOLOCK: requires an existing lockfile
